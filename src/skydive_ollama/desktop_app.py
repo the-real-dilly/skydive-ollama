@@ -31,6 +31,12 @@ def write_icon(path: Path, size: int = 256) -> Path:
     """Render a simple STRATOS icon (sky-blue ring and core) to a PNG."""
     from PIL import Image, ImageDraw
 
+    bundled = Path(__file__).parent / "assets" / "stratos.png"
+    if bundled.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.open(bundled).convert("RGBA").resize((size, size), Image.LANCZOS).save(path, "PNG")
+        return path
+
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     pad = size // 16

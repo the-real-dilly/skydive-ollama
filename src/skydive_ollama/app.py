@@ -46,6 +46,11 @@ class _UiBridge(QObject):
 
 
 def _make_tray_icon(accent_hex: str = "#38bdf8") -> QIcon:
+    from pathlib import Path
+
+    logo = Path(__file__).parent / "assets" / "stratos.png"
+    if logo.exists():
+        return QIcon(str(logo))
     pix = QPixmap(64, 64)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
@@ -447,6 +452,7 @@ class SkydiveApplication:
 
 def run_desktop_app(config: SkydiveConfig) -> int:
     app = QApplication(sys.argv)
+    app.setWindowIcon(_make_tray_icon())
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Dilly AI 2.0 — STRATOS")
 
