@@ -48,5 +48,5 @@ Write-Host "[3/3] Verifying installation ..."
 
 Write-Host ""
 Write-Host "Installed Dilly AI 2.0 - STRATOS!" -ForegroundColor Green
-Write-Host "Run with Ollama:    & `"$StratosExe`""
-Write-Host "Run with Devin-Fed: & `"$StratosExe`" --provider devin-fed"
+Write-Host "Run with Ollama: & `"$StratosExe`""
+Write-Host "Run with Devin:  & `"$StratosExe`" --provider devin"

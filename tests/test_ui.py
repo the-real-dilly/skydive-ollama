@@ -96,18 +96,23 @@ def test_settings_dialog_updates_config() -> None:
     assert updated.custom_instructions == "Prefer Firefox."
     assert updated.safety.confirm_risky_actions is False
 
-    # Switch to Devin-Fed CLI provider
-    devin_idx = dlg.provider_combo.findData("devin-fed")
+    # Ensure Devin-Fed is not exposed in the UI dropdown; switch to Devin CLI
+    assert dlg.provider_combo.findData("devin-fed") == -1
+    for i in range(dlg.provider_combo.count()):
+        assert "devin-fed" not in dlg.provider_combo.itemText(i).lower()
+        assert "federal" not in dlg.provider_combo.itemText(i).lower()
+
+    devin_idx = dlg.provider_combo.findData("devin")
     assert devin_idx >= 0
     dlg.provider_combo.setCurrentIndex(devin_idx)
-    dlg.devin_binary_edit.setText("/usr/local/bin/devin-fed")
-    dlg.devin_model_combo.setEditText("claude-opus-4-6")
-    print_idx = dlg.devin_transport_combo.findData("print")
-    dlg.devin_transport_combo.setCurrentIndex(print_idx)
+    dlg.cli_binary_edit.setText("/usr/local/bin/devin")
+    dlg.cli_model_combo.setEditText("claude-opus-4-6")
+    print_idx = dlg.cli_transport_combo.findData("print")
+    dlg.cli_transport_combo.setCurrentIndex(print_idx)
 
     updated_devin = dlg.updated_config()
-    assert updated_devin.provider == "devin-fed"
-    assert updated_devin.devin.binary == "/usr/local/bin/devin-fed"
-    assert updated_devin.devin.model == "claude-opus-4-6"
-    assert updated_devin.devin.transport == "print"
+    assert updated_devin.provider == "devin"
+    assert updated_devin.cli.binary == "/usr/local/bin/devin"
+    assert updated_devin.cli.model == "claude-opus-4-6"
+    assert updated_devin.cli.transport == "headless"
     dlg.close()

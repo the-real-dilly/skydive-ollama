@@ -1,4 +1,4 @@
-"""Tabbed Settings Dialog for Ollama and Coding CLIs (OpenAI, Devin/Devin-Fed, Gemini, Anthropic)."""
+"""Tabbed Settings Dialog for Ollama and Coding CLIs (OpenAI, Devin, Gemini, Anthropic)."""
 
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
 from ..config import (
     CLI_PROVIDER_DEFAULTS,
     RECOMMENDED_VISION_MODELS,
-    DevinFedConfig,
     SkydiveConfig,
 )
 from ..models import MonitorBounds
@@ -78,7 +77,6 @@ class SettingsDialog(QDialog):
         for key, label in (
             ("ollama", "Ollama — Local / Remote Vision Server"),
             ("openai", "OpenAI — Codex CLI (codex exec)"),
-            ("devin-fed", "Devin Federal — devin-fed CLI (ACP / --print)"),
             ("devin", "Devin — devin CLI (ACP / --print)"),
             ("gemini", "Google — Gemini CLI (gemini --acp / -p)"),
             ("anthropic", "Anthropic — Claude Code CLI (claude -p)"),
@@ -86,7 +84,8 @@ class SettingsDialog(QDialog):
         ):
             self.provider_combo.addItem(label, key)
 
-        p_idx = self.provider_combo.findData(self._config.provider)
+        selected_provider = "devin" if self._config.provider == "devin-fed" else self._config.provider
+        p_idx = self.provider_combo.findData(selected_provider)
         if p_idx >= 0:
             self.provider_combo.setCurrentIndex(p_idx)
         self.provider_combo.currentIndexChanged.connect(lambda _idx: self._on_provider_changed(False))
@@ -194,23 +193,16 @@ class SettingsDialog(QDialog):
         self.provider_stack.setCurrentIndex(1)
         defaults = CLI_PROVIDER_DEFAULTS.get(provider, {})
 
-        if provider == "devin-fed":
-            binary = self._config.devin.binary if initial else defaults.get("binary", "devin-fed")
-            model = self._config.devin.model if initial else ""
-            cfg_path = self._config.devin.config_path if initial else ""
-            transport = self._config.devin.transport if initial else "acp"
-            cfg_placeholder = f"Auto ({DevinFedConfig.default_fed_config_path()})"
-        else:
-            binary = (
-                self._config.cli.binary or defaults.get("binary", "")
-                if initial
-                else defaults.get("binary", "")
-            )
-            model = self._config.cli.model if initial else ""
-            cfg_path = self._config.cli.config_path if initial else ""
-            raw_t = self._config.cli.transport if initial else "auto"
-            transport = "print" if raw_t == "headless" else raw_t
-            cfg_placeholder = "Optional config path (auto-detected by CLI)"
+        binary = (
+            self._config.cli.binary or defaults.get("binary", "")
+            if initial
+            else defaults.get("binary", "")
+        )
+        model = self._config.cli.model if initial else ""
+        cfg_path = self._config.cli.config_path if initial else ""
+        raw_t = self._config.cli.transport if initial else "auto"
+        transport = "print" if raw_t == "headless" else raw_t
+        cfg_placeholder = "Optional config path (auto-detected by CLI)"
 
         self.devin_binary_edit.setText(binary)
         self.devin_binary_edit.setPlaceholderText(defaults.get("binary") or "Path to coding CLI binary")

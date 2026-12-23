@@ -238,7 +238,8 @@ class SkydiveConfig(BaseModel):
         if self.provider == "ollama":
             return self.model
         model = self.active_model_name() or "default"
-        return f"{self.provider} · {model}"
+        display_provider = "devin" if self.provider == "devin-fed" else self.provider
+        return f"{display_provider} · {model}"
 
     def speed_profile(self) -> SpeedProfile:
         return SPEED_PROFILES[self.action_speed]
