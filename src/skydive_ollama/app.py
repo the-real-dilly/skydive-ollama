@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from . import __version__
 from .agent import AgentCallbacks, SkydiveAgent
 from .capture import ScreenCapturer
 from .config import SkydiveConfig
@@ -221,6 +222,17 @@ class SkydiveApplication:
         if self._enable_global_hooks:
             self.input_monitor.start()
 
+        warm = getattr(self.provider, "warmup", None)
+        if warm is not None:
+            import threading
+
+            threading.Thread(
+                target=lambda: warm(self.config.model), daemon=True, name="stratos-warmup"
+            ).start()
+
+        if self.config.updates.enabled and self.config.updates.check_on_startup:
+            self._check_updates_async()
+
         voice_ok, voice_msg = self.voice.start()
         self.panel.append_log(f"[Voice] {voice_msg}")
         self.panel.set_mic_state(
@@ -228,6 +240,37 @@ class SkydiveApplication:
             muted=self.voice.is_muted,
             detail=voice_msg,
         )
+
+    def _check_updates_async(self, force: bool = False) -> None:
+        """Check for updates in the background; auto-install if configured."""
+        import threading
+        import time
+
+        from .updater import AutoUpdater
+
+        cfg = self.config
+
+        def work() -> None:
+            try:
+                with AutoUpdater(cfg.updates, __version__) as updater:
+                    if not force and not updater.should_check():
+                        return
+                    info = updater.check_for_updates(force=force)
+                    cfg.updates.last_checked_at = time.time()
+                    msg = info.summary_line
+                    if info.available and cfg.updates.auto_install:
+                        res = updater.install_update(info)
+                        msg = res.message + (" Restart STRATOS to apply." if res.success else "")
+                        if res.success and info.commit_sha and info.tag_name == "main":
+                            cfg.updates.installed_commit = info.commit_sha
+                    elif info.available:
+                        msg += " Run `stratos --update` to install."
+                    cfg.save()
+            except Exception as exc:  # noqa: BLE001
+                msg = f"Update check failed: {exc}"
+            self.bridge.log_added.emit(f"[Update] {msg}")
+
+        threading.Thread(target=work, daemon=True, name="stratos-update").start()
 
     def shutdown(self) -> None:
         self.agent.stop("Shutting down")
@@ -262,6 +305,10 @@ class SkydiveApplication:
         settings_action = QAction("Settings...", menu)
         settings_action.triggered.connect(self._open_settings)
         menu.addAction(settings_action)
+
+        update_action = QAction("Check for Updates...", menu)
+        update_action.triggered.connect(lambda: self._check_updates_async(force=True))
+        menu.addAction(update_action)
 
         menu.addSeparator()
         quit_action = QAction("Quit STRATOS", menu)

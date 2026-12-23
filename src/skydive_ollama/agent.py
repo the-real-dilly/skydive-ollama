@@ -14,6 +14,7 @@ from .capture import ScreenCapturer, frame_difference, match_blocked_app
 from .config import SkydiveConfig
 from .executor import DesktopExecutor
 from .models import (
+    DESKTOP_MUTATING_ACTIONS,
     OVERLAY_ACTIONS,
     AgentDecision,
     OverlayAnnotation,
@@ -272,6 +273,7 @@ class SkydiveAgent:
                     max_width=self.config.capture_max_width,
                     show_grid=self.config.show_coordinate_grid,
                     last_click=self._last_click,
+                    jpeg_quality=self.config.jpeg_quality,
                 )
 
                 # Privacy shield: pause if a blocked app (e.g. password manager) is focused.
@@ -381,15 +383,26 @@ class SkydiveAgent:
                 else:
                     self._set_state("acting", decision.status or action.short_description())
                     speed = self.config.speed_profile()
-                    outcome, click_xy = self.executor.execute(
-                        action=action,
-                        monitor=frame.monitor,
-                        speed=speed,
-                        cancel_check=lambda: self._stop_event.is_set() or not self._pause_event.is_set(),
-                    )
-                    last_action_outcome = outcome
-                    if click_xy is not None:
-                        self._last_click = click_xy
+                    batch = [action, *self._safe_followups(decision)]
+                    outcomes: list[str] = []
+                    for idx, act in enumerate(batch):
+                        if idx > 0:
+                            self.callbacks.on_log(f"  ↳ batched: {act.short_description()}")
+                            # Let the UI react between chained actions (menus opening, focus moving).
+                            time.sleep(min(0.15, max(0.03, speed.post_action_settle_s * 0.6)))
+                        outcome, click_xy = self.executor.execute(
+                            action=act,
+                            monitor=frame.monitor,
+                            speed=speed,
+                            cancel_check=lambda: self._stop_event.is_set()
+                            or not self._pause_event.is_set(),
+                        )
+                        outcomes.append(outcome)
+                        if click_xy is not None:
+                            self._last_click = click_xy
+                        if self._stop_event.is_set() or not self._pause_event.is_set():
+                            break
+                    last_action_outcome = " ".join(outcomes)
                     # Brief settle wait so the target app paints its response.
                     if speed.post_action_settle_s > 0 and not self._stop_event.is_set():
                         time.sleep(speed.post_action_settle_s)
@@ -410,6 +423,24 @@ class SkydiveAgent:
             self.tracker.set_agent_active(False)
             if self.state not in ("error", "idle"):
                 self._set_state("idle", "Ready")
+
+    def _safe_followups(self, decision: AgentDecision) -> list:
+        """Return batched follow-up desktop actions that are individually safe to run unseen."""
+        if self.config.max_actions_per_turn <= 1 or not decision.extra_actions:
+            return []
+        safe: list = []
+        limit = self.config.max_actions_per_turn - 1
+        for extra in decision.extra_actions:
+            if len(safe) >= limit:
+                break
+            if extra.type not in DESKTOP_MUTATING_ACTIONS and extra.type != "wait":
+                break
+            probe = decision.model_copy(update={"action": extra, "extra_actions": []})
+            verdict = evaluate_action_safety(probe, self.config.mode, self.config.safety)
+            if not verdict.allowed or verdict.requires_confirmation:
+                break
+            safe.append(extra)
+        return safe
 
     def _apply_overlay_action(self, action) -> str:
         default_color = self.config.appearance.overlay_color

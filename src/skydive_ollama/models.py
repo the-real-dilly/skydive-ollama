@@ -115,6 +115,13 @@ class AgentDecision(BaseModel):
     risk_level: RiskLevel = "safe"
     risk_reason: str | None = None
     action: ActionSpec
+    extra_actions: list[ActionSpec] = Field(
+        default_factory=list,
+        description="Optional follow-up desktop actions executed in order without re-capturing the screen",
+    )
+
+    def all_actions(self) -> list[ActionSpec]:
+        return [self.action, *self.extra_actions]
 
 
 class OverlayAnnotation(BaseModel):
@@ -158,8 +165,54 @@ class MonitorBounds(BaseModel):
         return sw, sh
 
 
+def _action_json_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "type": {
+                "type": "string",
+                "enum": [
+                    "click",
+                    "move",
+                    "drag",
+                    "type_text",
+                    "press_key",
+                    "scroll",
+                    "wait",
+                    "point",
+                    "highlight",
+                    "note",
+                    "clear_overlay",
+                    "message",
+                    "ask_user",
+                    "done",
+                ],
+            },
+            "x": {"type": ["integer", "null"]},
+            "y": {"type": ["integer", "null"]},
+            "to_x": {"type": ["integer", "null"]},
+            "to_y": {"type": ["integer", "null"]},
+            "width": {"type": ["integer", "null"]},
+            "height": {"type": ["integer", "null"]},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "clicks": {"type": "integer"},
+            "text": {"type": ["string", "null"]},
+            "press_enter": {"type": "boolean"},
+            "keys": {"type": "array", "items": {"type": "string"}},
+            "dx": {"type": "integer"},
+            "dy": {"type": "integer"},
+            "seconds": {"type": "number"},
+            "label": {"type": ["string", "null"]},
+            "shape": {"type": "string", "enum": ["rect", "circle"]},
+            "color": {"type": ["string", "null"]},
+        },
+        "required": ["type"],
+    }
+
+
 def decision_json_schema() -> dict[str, Any]:
     """Return a clean JSON schema suitable for Ollama's structured output `format` field."""
+    action_schema = _action_json_schema()
     return {
         "type": "object",
         "properties": {
@@ -168,48 +221,8 @@ def decision_json_schema() -> dict[str, Any]:
             "message": {"type": ["string", "null"]},
             "risk_level": {"type": "string", "enum": ["safe", "moderate", "risky"]},
             "risk_reason": {"type": ["string", "null"]},
-            "action": {
-                "type": "object",
-                "properties": {
-                    "type": {
-                        "type": "string",
-                        "enum": [
-                            "click",
-                            "move",
-                            "drag",
-                            "type_text",
-                            "press_key",
-                            "scroll",
-                            "wait",
-                            "point",
-                            "highlight",
-                            "note",
-                            "clear_overlay",
-                            "message",
-                            "ask_user",
-                            "done",
-                        ],
-                    },
-                    "x": {"type": ["integer", "null"]},
-                    "y": {"type": ["integer", "null"]},
-                    "to_x": {"type": ["integer", "null"]},
-                    "to_y": {"type": ["integer", "null"]},
-                    "width": {"type": ["integer", "null"]},
-                    "height": {"type": ["integer", "null"]},
-                    "button": {"type": "string", "enum": ["left", "right", "middle"]},
-                    "clicks": {"type": "integer"},
-                    "text": {"type": ["string", "null"]},
-                    "press_enter": {"type": "boolean"},
-                    "keys": {"type": "array", "items": {"type": "string"}},
-                    "dx": {"type": "integer"},
-                    "dy": {"type": "integer"},
-                    "seconds": {"type": "number"},
-                    "label": {"type": ["string", "null"]},
-                    "shape": {"type": "string", "enum": ["rect", "circle"]},
-                    "color": {"type": ["string", "null"]},
-                },
-                "required": ["type"],
-            },
+            "action": action_schema,
+            "extra_actions": {"type": "array", "items": action_schema},
         },
         "required": ["thought", "status", "risk_level", "action"],
     }
@@ -217,6 +230,33 @@ def decision_json_schema() -> dict[str, Any]:
 
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL | re.IGNORECASE)
+
+
+def _normalize_action_dict(action: Any) -> None:
+    if not isinstance(action, dict):
+        return
+    for coord_key in ("x", "y", "to_x", "to_y", "width", "height"):
+        val = action.get(coord_key)
+        if isinstance(val, float):
+            action[coord_key] = int(round(val))
+        if isinstance(action.get(coord_key), int):
+            if coord_key in ("width", "height"):
+                action[coord_key] = max(1, min(1000, action[coord_key]))
+            else:
+                action[coord_key] = max(0, min(1000, action[coord_key]))
+    defaults: dict[str, Any] = {
+        "clicks": 1,
+        "button": "left",
+        "keys": [],
+        "dx": 0,
+        "dy": 0,
+        "seconds": 1.0,
+        "shape": "rect",
+        "press_enter": False,
+    }
+    for key, default in defaults.items():
+        if action.get(key) is None:
+            action[key] = default
 
 
 def parse_agent_decision(raw_text: str) -> AgentDecision:
@@ -238,33 +278,17 @@ def parse_agent_decision(raw_text: str) -> AgentDecision:
         raise ValueError("Model response JSON must be an object")
 
     # Normalize mild schema variations smaller local models occasionally emit.
-    action = data.get("action")
-    if isinstance(action, dict):
-        for coord_key in ("x", "y", "to_x", "to_y", "width", "height"):
-            val = action.get(coord_key)
-            if isinstance(val, float):
-                action[coord_key] = int(round(val))
-            if isinstance(action.get(coord_key), int):
-                if coord_key in ("width", "height"):
-                    action[coord_key] = max(1, min(1000, action[coord_key]))
-                else:
-                    action[coord_key] = max(0, min(1000, action[coord_key]))
-        if action.get("clicks") is None:
-            action["clicks"] = 1
-        if action.get("button") is None:
-            action["button"] = "left"
-        if action.get("keys") is None:
-            action["keys"] = []
-        if action.get("dx") is None:
-            action["dx"] = 0
-        if action.get("dy") is None:
-            action["dy"] = 0
-        if action.get("seconds") is None:
-            action["seconds"] = 1.0
-        if action.get("shape") is None:
-            action["shape"] = "rect"
-        if action.get("press_enter") is None:
-            action["press_enter"] = False
+    _normalize_action_dict(data.get("action"))
+    extras = data.get("extra_actions")
+    if isinstance(extras, list):
+        cleaned: list[Any] = []
+        for item in extras:
+            if isinstance(item, dict) and item.get("type"):
+                _normalize_action_dict(item)
+                cleaned.append(item)
+        data["extra_actions"] = cleaned
+    else:
+        data["extra_actions"] = []
 
     if data.get("risk_level") not in ("safe", "moderate", "risky"):
         data["risk_level"] = "safe"

@@ -86,14 +86,30 @@ class OllamaClient:
         base_url: str = "http://localhost:11434",
         timeout_s: float = 90.0,
         transport: httpx.BaseTransport | None = None,
+        keep_alive: str = "15m",
+        num_predict: int = 512,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_s = timeout_s
+        self.keep_alive = keep_alive
+        self.num_predict = num_predict
         self._client = httpx.Client(
             base_url=self.base_url,
             timeout=httpx.Timeout(connect=5.0, read=timeout_s, write=30.0, pool=5.0),
             transport=transport,
         )
+
+    def warmup(self, model: str) -> bool:
+        """Preload the model into VRAM (best-effort) so the first real step is not slow."""
+        try:
+            resp = self._client.post(
+                "/api/chat",
+                json={"model": model, "messages": [], "keep_alive": self.keep_alive},
+                timeout=120.0,
+            )
+            return resp.status_code == 200
+        except httpx.HTTPError:
+            return False
 
     def reset_session(self) -> None:
         """Ollama chat is stateless per request; history is managed by SkydiveAgent."""
@@ -178,8 +194,10 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": False,
+            "keep_alive": self.keep_alive,
             "options": {
                 "temperature": temperature,
+                "num_predict": self.num_predict,
             },
         }
         if use_structured_schema:

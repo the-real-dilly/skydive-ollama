@@ -10,8 +10,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-ActionSpeed = Literal["deliberate", "balanced", "fast"]
+ActionSpeed = Literal["deliberate", "balanced", "fast", "turbo"]
 AgentMode = Literal["auto", "act", "guide"]
+UpdateChannel = Literal["releases", "main"]
 ProviderType = Literal[
     "ollama",
     "openai",
@@ -96,26 +97,47 @@ class SpeedProfile(BaseModel):
     pre_click_pause_s: float
     typing_interval_s: float
     post_action_settle_s: float
+    click_interval_s: float = 0.045
+    scroll_move_duration_s: float = 0.04
+    use_clipboard_paste: bool = False
 
 
 SPEED_PROFILES: dict[ActionSpeed, SpeedProfile] = {
     "deliberate": SpeedProfile(
-        move_duration_s=0.55,
-        pre_click_pause_s=0.35,
-        typing_interval_s=0.045,
-        post_action_settle_s=0.75,
+        move_duration_s=0.45,
+        pre_click_pause_s=0.25,
+        typing_interval_s=0.035,
+        post_action_settle_s=0.60,
+        click_interval_s=0.07,
+        scroll_move_duration_s=0.10,
+        use_clipboard_paste=False,
     ),
     "balanced": SpeedProfile(
-        move_duration_s=0.25,
-        pre_click_pause_s=0.14,
-        typing_interval_s=0.018,
-        post_action_settle_s=0.40,
+        move_duration_s=0.16,
+        pre_click_pause_s=0.06,
+        typing_interval_s=0.010,
+        post_action_settle_s=0.25,
+        click_interval_s=0.045,
+        scroll_move_duration_s=0.04,
+        use_clipboard_paste=False,
     ),
     "fast": SpeedProfile(
-        move_duration_s=0.08,
-        pre_click_pause_s=0.04,
-        typing_interval_s=0.005,
-        post_action_settle_s=0.20,
+        move_duration_s=0.04,
+        pre_click_pause_s=0.015,
+        typing_interval_s=0.002,
+        post_action_settle_s=0.12,
+        click_interval_s=0.03,
+        scroll_move_duration_s=0.01,
+        use_clipboard_paste=True,
+    ),
+    "turbo": SpeedProfile(
+        move_duration_s=0.0,
+        pre_click_pause_s=0.0,
+        typing_interval_s=0.0,
+        post_action_settle_s=0.06,
+        click_interval_s=0.02,
+        scroll_move_duration_s=0.0,
+        use_clipboard_paste=True,
     ),
 }
 
@@ -125,14 +147,15 @@ class VoiceConfig(BaseModel):
 
     enabled: bool = True
     start_muted: bool = False
+    preload_model: bool = True
     whisper_model: str = "base.en"
     device: str = "auto"
     compute_type: str = "int8"
     input_device: int | None = None
     sample_rate: int = 16000
     vad_rms_threshold: float = 0.018
-    silence_duration_s: float = 1.05
-    min_speech_duration_s: float = 0.35
+    silence_duration_s: float = 0.75
+    min_speech_duration_s: float = 0.30
     stop_phrases: list[str] = Field(
         default_factory=lambda: ["stop", "stop stratos", "stop skydive", "cancel", "abort", "halt"]
     )
@@ -172,6 +195,22 @@ class SafetyConfig(BaseModel):
     )
 
 
+class UpdateConfig(BaseModel):
+    """Automatic update checking and installation settings."""
+
+    enabled: bool = True
+    auto_install: bool = False
+    check_on_startup: bool = True
+    check_interval_hours: float = Field(default=6.0, ge=0.5, le=168.0)
+    channel: UpdateChannel = "releases"
+    include_prereleases: bool = False
+    repo: str = "the-real-dilly/skydive-ollama"
+    manifest_url: str = ""
+    skipped_version: str = ""
+    last_checked_at: float = 0.0
+    installed_commit: str = ""
+
+
 class DevinFedConfig(BaseModel):
     """Configuration for Devin / Devin-Fed CLI."""
 
@@ -209,6 +248,8 @@ class SkydiveConfig(BaseModel):
     provider: ProviderType = "ollama"
     ollama_url: str = "http://localhost:11434"
     model: str = "qwen3-vl:8b"
+    ollama_keep_alive: str = "15m"
+    ollama_num_predict: int = Field(default=512, ge=128, le=4096)
     devin: DevinFedConfig = Field(default_factory=DevinFedConfig)
     cli: CodingCliConfig = Field(default_factory=CodingCliConfig)
     request_timeout_s: float = 90.0
@@ -216,9 +257,11 @@ class SkydiveConfig(BaseModel):
     action_speed: ActionSpeed = "balanced"
     monitor_index: int = 1
     capture_max_width: int = Field(default=1280, ge=640, le=3840)
+    jpeg_quality: int = Field(default=78, ge=40, le=95)
     show_coordinate_grid: bool = True
     max_steps_per_task: int = Field(default=25, ge=1, le=200)
-    keep_recent_images: int = Field(default=2, ge=1, le=6)
+    max_actions_per_turn: int = Field(default=5, ge=1, le=10)
+    keep_recent_images: int = Field(default=1, ge=1, le=6)
     temperature: float = Field(default=0.1, ge=0.0, le=1.5)
     custom_instructions: str = ""
     toggle_hotkey: str = "ctrl+space"
@@ -226,6 +269,7 @@ class SkydiveConfig(BaseModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     appearance: AppearanceConfig = Field(default_factory=AppearanceConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    updates: UpdateConfig = Field(default_factory=UpdateConfig)
 
     def active_model_name(self) -> str:
         if self.provider == "ollama":

@@ -45,6 +45,7 @@ def build_system_prompt(config: SkydiveConfig, mode_override: AgentMode | None =
         else "Estimate coordinates in the 0-1000 normalized grid where (0,0) is top-left and (1000,1000) is bottom-right."
     )
 
+    max_batch = max(0, config.max_actions_per_turn - 1)
     custom_block = ""
     if config.custom_instructions.strip():
         custom_block = (
@@ -82,6 +83,11 @@ AVAILABLE ACTIONS (`action.type`):
    - "message": text (brief on-screen reply to user without taking an action)
    - "ask_user": text (ask user a clarifying question and pause)
    - "done": text (concise summary of what was accomplished)
+
+SPEED — BATCHING:
+- You may add up to {max_batch} follow-up desktop actions in `extra_actions` (same format as `action`) when the next steps are certain and do not depend on seeing the screen change (e.g. click a field, then type_text with press_enter, or a hotkey followed by typing).
+- Do NOT batch after a click that opens an unknown menu/page, and never batch risky actions or done/ask_user/message.
+- Leave `extra_actions` empty ([]) when unsure. Prefer fewer, decisive steps over cautious single steps.
 
 SAFETY RULES:
 - Set risk_level to "risky" and explain in risk_reason BEFORE any irreversible or high-impact action:

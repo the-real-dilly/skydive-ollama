@@ -44,11 +44,13 @@ class DesktopBackend(Protocol):
     """Low-level OS mouse & keyboard driver protocol."""
 
     def move_to(self, x: int, y: int, duration: float) -> None: ...
-    def click(self, x: int, y: int, button: str, clicks: int) -> None: ...
+    def click(self, x: int, y: int, button: str, clicks: int, interval: float = 0.045) -> None: ...
     def drag_to(self, x: int, y: int, to_x: int, to_y: int, duration: float, button: str) -> None: ...
-    def type_text(self, text: str, interval: float, press_enter: bool) -> None: ...
+    def type_text(
+        self, text: str, interval: float, press_enter: bool, use_paste: bool = False
+    ) -> None: ...
     def press_keys(self, keys: list[str]) -> None: ...
-    def scroll(self, x: int, y: int, dx: int, dy: int) -> None: ...
+    def scroll(self, x: int, y: int, dx: int, dy: int, move_duration: float = 0.04) -> None: ...
 
 
 class PyAutoGuiBackend:
@@ -58,22 +60,59 @@ class PyAutoGuiBackend:
         import pyautogui
 
         pyautogui.FAILSAFE = True
-        pyautogui.PAUSE = 0.02
+        pyautogui.PAUSE = 0.0
+        pyautogui.MINIMUM_DURATION = 0.0
+        pyautogui.MINIMUM_SLEEP = 0.0
         self._pg = pyautogui
 
     def move_to(self, x: int, y: int, duration: float) -> None:
-        self._pg.moveTo(x, y, duration=duration, tween=self._pg.easeOutQuad)
+        if duration <= 0:
+            self._pg.moveTo(x, y)
+        else:
+            self._pg.moveTo(x, y, duration=duration, tween=self._pg.easeOutQuad)
 
-    def click(self, x: int, y: int, button: str, clicks: int) -> None:
-        self._pg.click(x=x, y=y, button=button, clicks=clicks, interval=0.08)
+    def click(self, x: int, y: int, button: str, clicks: int, interval: float = 0.045) -> None:
+        self._pg.click(x=x, y=y, button=button, clicks=clicks, interval=interval)
 
     def drag_to(self, x: int, y: int, to_x: int, to_y: int, duration: float, button: str) -> None:
         self._pg.moveTo(x, y, duration=min(0.2, duration))
         self._pg.dragTo(to_x, to_y, duration=max(0.15, duration), button=button)
 
-    def type_text(self, text: str, interval: float, press_enter: bool) -> None:
+    def _paste_text(self, text: str) -> bool:
+        """Paste via clipboard (instant for long text); restore previous clipboard."""
+        try:
+            import pyperclip
+        except Exception:
+            return False
+        try:
+            previous = pyperclip.paste()
+        except Exception:
+            previous = None
+        try:
+            pyperclip.copy(text)
+            mod = "command" if platform.system() == "Darwin" else "ctrl"
+            self._pg.hotkey(mod, "v")
+            time.sleep(0.08)
+        except Exception:
+            return False
+        finally:
+            if previous is not None:
+                try:
+                    pyperclip.copy(previous)
+                except Exception:
+                    pass
+        return True
+
+    def type_text(
+        self, text: str, interval: float, press_enter: bool, use_paste: bool = False
+    ) -> None:
+        pasted = False
+        if use_paste and len(text) >= 12 and "\n" not in text:
+            pasted = self._paste_text(text)
+        if pasted:
+            pass
         # Handle ASCII via write() and fall back gracefully for unicode lines.
-        if text.isascii():
+        elif text.isascii():
             self._pg.write(text, interval=interval)
         else:
             for ch in text:
@@ -95,8 +134,8 @@ class PyAutoGuiBackend:
         else:
             self._pg.hotkey(*normalized)
 
-    def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
-        self._pg.moveTo(x, y, duration=0.08)
+    def scroll(self, x: int, y: int, dx: int, dy: int, move_duration: float = 0.04) -> None:
+        self._pg.moveTo(x, y, duration=move_duration) if move_duration > 0 else self._pg.moveTo(x, y)
         if dy != 0:
             self._pg.scroll(dy, x=x, y=y)
         if dx != 0 and hasattr(self._pg, "hscroll"):
@@ -152,7 +191,9 @@ class DesktopExecutor:
                 time.sleep(speed.pre_click_pause_s)
             if is_cancelled():
                 return "Cancelled before click.", None
-            self.backend.click(sx, sy, button=action.button, clicks=action.clicks)
+            self.backend.click(
+                sx, sy, button=action.button, clicks=action.clicks, interval=speed.click_interval_s
+            )
             return f"Executed {action.short_description()} (screen {sx}, {sy}).", (action.x, action.y)
 
         if t == "move":
@@ -184,10 +225,15 @@ class DesktopExecutor:
 
         if t == "type_text":
             text = action.text or ""
-            est_dur = len(text) * speed.typing_interval_s + 0.3
+            est_dur = len(text) * speed.typing_interval_s + 0.5
             if self.tracker:
                 self.tracker.register_synthetic_keyboard(duration_s=est_dur)
-            self.backend.type_text(text, interval=speed.typing_interval_s, press_enter=action.press_enter)
+            self.backend.type_text(
+                text,
+                interval=speed.typing_interval_s,
+                press_enter=action.press_enter,
+                use_paste=speed.use_clipboard_paste,
+            )
             return f"Typed {len(text)} characters.", None
 
         if t == "press_key":
@@ -202,7 +248,9 @@ class DesktopExecutor:
             sx, sy = monitor.norm_to_screen(nx, ny)
             if self.tracker:
                 self.tracker.register_synthetic_mouse(sx, sy, duration_s=0.3)
-            self.backend.scroll(sx, sy, dx=action.dx, dy=action.dy)
+            self.backend.scroll(
+                sx, sy, dx=action.dx, dy=action.dy, move_duration=speed.scroll_move_duration_s
+            )
             return f"Scrolled (dx={action.dx}, dy={action.dy}) at ({nx}, {ny}).", None
 
         if t == "wait":
