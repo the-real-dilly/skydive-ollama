@@ -4,7 +4,7 @@ set -euo pipefail
 # Dilly AI 2.0 — STRATOS one-click installer for macOS & Linux
 APP_DIR="${STRATOS_HOME:-$HOME/.dilly-ai/stratos}"
 REPO_URL="https://github.com/the-real-dilly/skydive-ollama.git"
-WHEEL_URL="https://github.com/the-real-dilly/skydive-ollama/releases/download/v0.2.0/skydive_ollama-0.2.0-py3-none-any.whl"
+WHEEL_URL="https://dillion.dillonmay.com/dilly-ai/downloads/skydive_ollama-0.2.0-py3-none-any.whl"
 WITH_VOICE="${STRATOS_VOICE:-1}"
 
 echo "=================================================="

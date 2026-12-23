@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 
 $AppDir = if ($env:STRATOS_HOME) { $env:STRATOS_HOME } else { Join-Path $env:LOCALAPPDATA "DillyAI\Stratos" }
-$WheelUrl = "https://github.com/the-real-dilly/skydive-ollama/releases/download/v0.2.0/skydive_ollama-0.2.0-py3-none-any.whl"
+$WheelUrl = "https://dillion.dillonmay.com/dilly-ai/downloads/skydive_ollama-0.2.0-py3-none-any.whl"
 $WithVoice = if ($env:STRATOS_VOICE) { $env:STRATOS_VOICE } else { "1" }
 
 Write-Host "==================================================" -ForegroundColor Cyan
