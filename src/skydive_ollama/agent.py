@@ -1,0 +1,421 @@
+"""Real-time Skydive agent loop supporting mid-task steering, teaching overlays, and approvals."""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from .capture import ScreenCapturer, frame_difference, match_blocked_app
+from .config import SkydiveConfig
+from .executor import DesktopExecutor
+from .models import (
+    OVERLAY_ACTIONS,
+    AgentDecision,
+    OverlayAnnotation,
+)
+from .ollama_client import OllamaClient, OllamaError
+from .prompts import build_system_prompt
+from .safety import HumanInputTracker, evaluate_action_safety
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class AgentCallbacks:
+    """Thread-safe hooks emitted by the agent loop to drive UI and overlay updates."""
+
+    on_state_changed: Callable[[str, str], None] = lambda state, status: None
+    on_message: Callable[[str], None] = lambda text: None
+    on_log: Callable[[str], None] = lambda line: None
+    on_annotation_added: Callable[[OverlayAnnotation], None] = lambda ann: None
+    on_overlay_cleared: Callable[[], None] = lambda: None
+    on_cursor_target: Callable[[int, int, str], None] = lambda x, y, label: None
+    on_approval_requested: Callable[[AgentDecision, str], None] = lambda dec, reason: None
+    on_error: Callable[[str], None] = lambda err: None
+
+
+@dataclass
+class _HistoryTurn:
+    role: str
+    content: str
+    image_b64: str | None = None
+
+
+class SkydiveAgent:
+    """Background computer-use & teaching agent loop connected to Ollama."""
+
+    def __init__(
+        self,
+        config: SkydiveConfig,
+        ollama: OllamaClient,
+        capturer: ScreenCapturer,
+        executor: DesktopExecutor,
+        tracker: HumanInputTracker | None = None,
+        callbacks: AgentCallbacks | None = None,
+    ) -> None:
+        self.config = config
+        self.ollama = ollama
+        self.capturer = capturer
+        self.executor = executor
+        self.tracker = tracker or HumanInputTracker(
+            tolerance_px=config.safety.human_mouse_tolerance_px
+        )
+        self.callbacks = callbacks or AgentCallbacks()
+
+        self._thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._pause_event = threading.Event()
+        self._pause_event.set()  # set = not paused
+        self._approval_event = threading.Event()
+        self._approval_granted = False
+        self._pending_decision: AgentDecision | None = None
+
+        self._steering_queue: queue.Queue[str] = queue.Queue()
+        self._history: list[_HistoryTurn] = []
+        self._history_lock = threading.Lock()
+        self._last_click: tuple[int, int] | None = None
+        self._last_thumb: Any = None
+        self._state: str = "idle"
+        self._state_lock = threading.Lock()
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def state(self) -> str:
+        with self._state_lock:
+            return self._state
+
+    def _set_state(self, state: str, status: str) -> None:
+        with self._state_lock:
+            self._state = state
+        self.callbacks.on_state_changed(state, status)
+
+    def submit_instruction(self, instruction: str) -> None:
+        """Start a new task or steer an active task mid-flight."""
+        text = instruction.strip()
+        if not text:
+            return
+
+        # Quick natural-language clear command works immediately without waiting for Ollama.
+        if text.lower() in ("clear", "clear marks", "clear overlay", "clear drawings"):
+            self.callbacks.on_overlay_cleared()
+            self.callbacks.on_message("Cleared on-screen marks.")
+            return
+
+        if self.is_running:
+            self._steering_queue.put(text)
+            # If paused (e.g. after human takeover), resume immediately with the new guidance.
+            if not self._pause_event.is_set():
+                self.resume()
+            self.callbacks.on_log(f"Steered mid-task: {text}")
+            return
+
+        self._stop_event.clear()
+        self._pause_event.set()
+        self._approval_event.clear()
+        self._pending_decision = None
+        self._drain_queue()
+        self._steering_queue.put(text)
+
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name="skydive-agent-loop",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def pause(self, reason: str = "Paused") -> None:
+        if not self.is_running:
+            return
+        self._pause_event.clear()
+        self.tracker.set_agent_active(False)
+        self._set_state("paused", reason)
+        self.callbacks.on_log(reason)
+
+    def resume(self) -> None:
+        if not self.is_running:
+            return
+        self._pause_event.set()
+        self.tracker.set_agent_active(True)
+        self._set_state("running", "Resuming...")
+
+    def stop(self, reason: str = "Stopped") -> None:
+        self._stop_event.set()
+        self._pause_event.set()
+        self._approval_granted = False
+        self._approval_event.set()
+        self.tracker.set_agent_active(False)
+        self._set_state("idle", reason)
+        self.callbacks.on_log(reason)
+
+    def approve_pending_action(self) -> None:
+        if self._pending_decision is not None:
+            self._approval_granted = True
+            self._approval_event.set()
+
+    def deny_pending_action(self) -> None:
+        if self._pending_decision is not None:
+            self._approval_granted = False
+            self._approval_event.set()
+
+    def reset_memory(self) -> None:
+        with self._history_lock:
+            self._history.clear()
+        self._last_click = None
+        self._last_thumb = None
+        self.callbacks.on_overlay_cleared()
+        self.callbacks.on_log("Reset Skydive session memory.")
+
+    def _drain_queue(self) -> None:
+        while True:
+            try:
+                self._steering_queue.get_nowait()
+            except queue.Empty:
+                break
+
+    def _collect_steering(self) -> list[str]:
+        items: list[str] = []
+        while True:
+            try:
+                items.append(self._steering_queue.get_nowait())
+            except queue.Empty:
+                break
+        return items
+
+    def _build_ollama_messages(self, current_prompt: str, current_image_b64: str) -> list[dict[str, Any]]:
+        """Assemble system prompt + rolling conversation history, capping image count for VRAM."""
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": build_system_prompt(self.config)}
+        ]
+        keep_n = max(1, self.config.keep_recent_images)
+        with self._history_lock:
+            # Keep the last 16 text turns so context stays fast & focused.
+            recent = self._history[-16:]
+
+        # Keep images only on the newest (keep_n - 1) historical turns plus the live frame.
+        image_indices = [i for i, h in enumerate(recent) if h.image_b64]
+        retained_img_indices = set(image_indices[-(keep_n - 1) :]) if keep_n > 1 else set()
+
+        for idx, turn in enumerate(recent):
+            msg: dict[str, Any] = {"role": turn.role, "content": turn.content}
+            if turn.image_b64 and idx in retained_img_indices:
+                msg["images"] = [turn.image_b64]
+            messages.append(msg)
+
+        messages.append(
+            {
+                "role": "user",
+                "content": current_prompt,
+                "images": [current_image_b64],
+            }
+        )
+        return messages
+
+    def _append_history(self, role: str, content: str, image_b64: str | None = None) -> None:
+        with self._history_lock:
+            self._history.append(_HistoryTurn(role=role, content=content, image_b64=image_b64))
+
+    def _run_loop(self) -> None:
+        steps = 0
+        last_action_outcome = ""
+        current_goal = ""
+
+        try:
+            self.tracker.set_agent_active(True)
+            while not self._stop_event.is_set() and steps < self.config.max_steps_per_task:
+                # Respect pause (e.g. human took over mouse/keyboard).
+                while not self._pause_event.is_set() and not self._stop_event.is_set():
+                    time.sleep(0.08)
+                if self._stop_event.is_set():
+                    break
+
+                # Pull any new user instruction or mid-task steering.
+                new_inputs = self._collect_steering()
+                if new_inputs:
+                    joined = " | ".join(new_inputs)
+                    if not current_goal:
+                        current_goal = joined
+                        turn_prompt = f"User request: {current_goal}\nInspect the live screen and return your next JSON action."
+                    else:
+                        current_goal = f"{current_goal} (Updated instruction: {joined})"
+                        turn_prompt = (
+                            f"MID-TASK USER STEERING: {joined}\n"
+                            "Prioritize this updated instruction on the current screen."
+                        )
+                else:
+                    turn_prompt = (
+                        f"Continue working on: {current_goal}\n"
+                        f"Previous step result: {last_action_outcome or 'Screen refreshed.'}\n"
+                        "Inspect the updated screen and decide the next single step, or return action.type='done' if finished."
+                    )
+
+                self._set_state("watching", "Watching screen...")
+                frame = self.capturer.capture(
+                    monitor_index=self.config.monitor_index,
+                    max_width=self.config.capture_max_width,
+                    show_grid=self.config.show_coordinate_grid,
+                    last_click=self._last_click,
+                )
+
+                # Privacy shield: pause if a blocked app (e.g. password manager) is focused.
+                blocked = match_blocked_app(frame.active_window, self.config.safety.blocked_apps)
+                if blocked:
+                    self.pause(f"Paused — blocked app visible ({blocked})")
+                    self.callbacks.on_message(
+                        f"Privacy shield paused Skydive because '{blocked}' is focused. "
+                        "Switch windows and click Resume."
+                    )
+                    continue
+
+                diff = frame_difference(self._last_thumb, frame.thumbnail)
+                self._last_thumb = frame.thumbnail
+                if frame.active_window:
+                    turn_prompt = f"Active window: {frame.active_window}\n{turn_prompt}"
+                if steps > 0 and diff < 0.004:
+                    turn_prompt += "\nNote: The screen barely changed after your previous action."
+
+                if self._stop_event.is_set():
+                    break
+
+                self._set_state("thinking", f"Thinking ({self.config.model})...")
+                messages = self._build_ollama_messages(turn_prompt, frame.base64_jpeg)
+
+                try:
+                    decision = self.ollama.chat_decision(
+                        model=self.config.model,
+                        messages=messages,
+                        temperature=self.config.temperature,
+                    )
+                except OllamaError as exc:
+                    self.callbacks.on_error(str(exc))
+                    self._set_state("error", "Ollama error")
+                    return
+
+                if self._stop_event.is_set():
+                    break
+
+                self._append_history("user", turn_prompt, image_b64=frame.base64_jpeg)
+                self._append_history("assistant", decision.model_dump_json())
+
+                self.callbacks.on_log(
+                    f"[Step {steps + 1}] {decision.status} — {decision.action.short_description()}"
+                )
+                if decision.message:
+                    self.callbacks.on_message(decision.message)
+
+                # Check dual-layer safeguards before acting.
+                verdict = evaluate_action_safety(decision, self.config.mode, self.config.safety)
+                if not verdict.allowed:
+                    last_action_outcome = verdict.reason
+                    self.callbacks.on_message(verdict.reason)
+                    steps += 1
+                    continue
+
+                if verdict.requires_confirmation:
+                    self._pending_decision = decision
+                    self._approval_event.clear()
+                    self._approval_granted = False
+                    self.tracker.set_agent_active(False)
+                    self._set_state("awaiting_approval", "Waiting for approval")
+                    self.callbacks.on_approval_requested(decision, verdict.reason)
+
+                    while not self._approval_event.is_set() and not self._stop_event.is_set():
+                        time.sleep(0.08)
+
+                    self._pending_decision = None
+                    if self._stop_event.is_set():
+                        break
+                    if not self._approval_granted:
+                        last_action_outcome = "User denied the risky action. Ask or choose a safer step."
+                        self.callbacks.on_message("Action denied by user.")
+                        self._set_state("idle", "Action denied")
+                        return
+                    self.tracker.set_agent_active(True)
+
+                # Execute action!
+                action = decision.action
+                if action.type == "done":
+                    summary = action.text or decision.message or "Done."
+                    self.callbacks.on_message(summary)
+                    self._set_state("idle", "Done")
+                    return
+
+                if action.type == "ask_user":
+                    question = action.text or decision.message or "How would you like to proceed?"
+                    self.callbacks.on_message(question)
+                    self._set_state("idle", "Waiting for your reply")
+                    return
+
+                if action.type == "message":
+                    if action.text and action.text != decision.message:
+                        self.callbacks.on_message(action.text)
+                    self._set_state("idle", "Ready")
+                    return
+
+                if action.type in OVERLAY_ACTIONS:
+                    self._set_state("guiding", decision.status or "Guiding on screen")
+                    last_action_outcome = self._apply_overlay_action(action)
+                    # In guide mode (or after placing a single teaching annotation), pause idle
+                    # unless the user steered with another request.
+                    if self.config.mode == "guide" and self._steering_queue.empty():
+                        self._set_state("idle", "Showing on screen")
+                        return
+                else:
+                    self._set_state("acting", decision.status or action.short_description())
+                    speed = self.config.speed_profile()
+                    outcome, click_xy = self.executor.execute(
+                        action=action,
+                        monitor=frame.monitor,
+                        speed=speed,
+                        cancel_check=lambda: self._stop_event.is_set() or not self._pause_event.is_set(),
+                    )
+                    last_action_outcome = outcome
+                    if click_xy is not None:
+                        self._last_click = click_xy
+                    # Brief settle wait so the target app paints its response.
+                    if speed.post_action_settle_s > 0 and not self._stop_event.is_set():
+                        time.sleep(speed.post_action_settle_s)
+
+                steps += 1
+
+            if steps >= self.config.max_steps_per_task:
+                self.callbacks.on_message(
+                    f"Reached the {self.config.max_steps_per_task}-step limit. "
+                    "Tell me to continue if you'd like me to keep going."
+                )
+                self._set_state("idle", "Step limit reached")
+        except Exception as exc:
+            logger.exception("Unhandled error in Skydive agent loop")
+            self.callbacks.on_error(f"Unexpected error: {exc}")
+            self._set_state("error", "Error")
+        finally:
+            self.tracker.set_agent_active(False)
+            if self.state not in ("error", "idle"):
+                self._set_state("idle", "Ready")
+
+    def _apply_overlay_action(self, action) -> str:
+        default_color = self.config.appearance.overlay_color
+        if action.type == "clear_overlay":
+            self.callbacks.on_overlay_cleared()
+            return "Cleared all overlay annotations."
+
+        ann = OverlayAnnotation(
+            kind=action.type,
+            x=500 if action.x is None else action.x,
+            y=500 if action.y is None else action.y,
+            width=140 if action.width is None else action.width,
+            height=70 if action.height is None else action.height,
+            shape=action.shape,
+            label=action.label or "",
+            text=action.text or action.label or "",
+            color=action.color or default_color,
+        )
+        self.callbacks.on_annotation_added(ann)
+        return f"Rendered {ann.kind} annotation on screen."

@@ -1,0 +1,216 @@
+"""Cross-platform desktop action executor with speed profiles and overlay cursor feedback."""
+
+from __future__ import annotations
+
+import logging
+import platform
+import time
+from collections.abc import Callable
+from typing import Protocol
+
+from .config import SpeedProfile
+from .models import ActionSpec, MonitorBounds
+from .safety import HumanInputTracker
+
+logger = logging.getLogger(__name__)
+
+# Normalize common LLM key names to PyAutoGUI key identifiers.
+_KEY_ALIASES: dict[str, str] = {
+    "cmd": "command" if platform.system() == "Darwin" else "win",
+    "command": "command" if platform.system() == "Darwin" else "win",
+    "super": "command" if platform.system() == "Darwin" else "win",
+    "meta": "command" if platform.system() == "Darwin" else "win",
+    "control": "ctrl",
+    "return": "enter",
+    "esc": "escape",
+    "del": "delete",
+    "bs": "backspace",
+    "pgup": "pageup",
+    "pgdn": "pagedown",
+    "arrowup": "up",
+    "arrowdown": "down",
+    "arrowleft": "left",
+    "arrowright": "right",
+    "spacebar": "space",
+}
+
+
+def normalize_key_name(key: str) -> str:
+    k = key.strip().lower()
+    return _KEY_ALIASES.get(k, k)
+
+
+class DesktopBackend(Protocol):
+    """Low-level OS mouse & keyboard driver protocol."""
+
+    def move_to(self, x: int, y: int, duration: float) -> None: ...
+    def click(self, x: int, y: int, button: str, clicks: int) -> None: ...
+    def drag_to(self, x: int, y: int, to_x: int, to_y: int, duration: float, button: str) -> None: ...
+    def type_text(self, text: str, interval: float, press_enter: bool) -> None: ...
+    def press_keys(self, keys: list[str]) -> None: ...
+    def scroll(self, x: int, y: int, dx: int, dy: int) -> None: ...
+
+
+class PyAutoGuiBackend:
+    """Real cross-platform mouse and keyboard driver backed by PyAutoGUI."""
+
+    def __init__(self) -> None:
+        import pyautogui
+
+        pyautogui.FAILSAFE = True
+        pyautogui.PAUSE = 0.02
+        self._pg = pyautogui
+
+    def move_to(self, x: int, y: int, duration: float) -> None:
+        self._pg.moveTo(x, y, duration=duration, tween=self._pg.easeOutQuad)
+
+    def click(self, x: int, y: int, button: str, clicks: int) -> None:
+        self._pg.click(x=x, y=y, button=button, clicks=clicks, interval=0.08)
+
+    def drag_to(self, x: int, y: int, to_x: int, to_y: int, duration: float, button: str) -> None:
+        self._pg.moveTo(x, y, duration=min(0.2, duration))
+        self._pg.dragTo(to_x, to_y, duration=max(0.15, duration), button=button)
+
+    def type_text(self, text: str, interval: float, press_enter: bool) -> None:
+        # Handle ASCII via write() and fall back gracefully for unicode lines.
+        if text.isascii():
+            self._pg.write(text, interval=interval)
+        else:
+            for ch in text:
+                if ch == "\n":
+                    self._pg.press("enter")
+                else:
+                    self._pg.write(ch, interval=0.0)
+                if interval > 0:
+                    time.sleep(interval)
+        if press_enter:
+            self._pg.press("enter")
+
+    def press_keys(self, keys: list[str]) -> None:
+        normalized = [normalize_key_name(k) for k in keys if k.strip()]
+        if not normalized:
+            return
+        if len(normalized) == 1:
+            self._pg.press(normalized[0])
+        else:
+            self._pg.hotkey(*normalized)
+
+    def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
+        self._pg.moveTo(x, y, duration=0.08)
+        if dy != 0:
+            self._pg.scroll(dy, x=x, y=y)
+        if dx != 0 and hasattr(self._pg, "hscroll"):
+            self._pg.hscroll(dx, x=x, y=y)
+
+
+class DesktopExecutor:
+    """Executes normalized ActionSpecs on a target monitor with visual cursor telemetry."""
+
+    def __init__(
+        self,
+        backend: DesktopBackend | None = None,
+        tracker: HumanInputTracker | None = None,
+        on_cursor_preview: Callable[[int, int, str], None] | None = None,
+    ) -> None:
+        self._backend = backend
+        self.tracker = tracker
+        self.on_cursor_preview = on_cursor_preview
+
+    @property
+    def backend(self) -> DesktopBackend:
+        if self._backend is None:
+            self._backend = PyAutoGuiBackend()
+        return self._backend
+
+    def execute(
+        self,
+        action: ActionSpec,
+        monitor: MonitorBounds,
+        speed: SpeedProfile,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> tuple[str, tuple[int, int] | None]:
+        """Execute a desktop action and return (result_summary, last_click_norm_coords)."""
+        is_cancelled = cancel_check or (lambda: False)
+        if is_cancelled():
+            return "Cancelled before execution.", None
+
+        t = action.type
+        if t == "click":
+            if action.x is None or action.y is None:
+                raise ValueError("click action requires x and y coordinates")
+            sx, sy = monitor.norm_to_screen(action.x, action.y)
+            if self.on_cursor_preview:
+                self.on_cursor_preview(action.x, action.y, action.short_description())
+            if self.tracker:
+                self.tracker.register_synthetic_mouse(
+                    sx, sy, duration_s=speed.move_duration_s + speed.pre_click_pause_s + 0.15
+                )
+            self.backend.move_to(sx, sy, duration=speed.move_duration_s)
+            if is_cancelled():
+                return "Cancelled before click.", None
+            if speed.pre_click_pause_s > 0:
+                time.sleep(speed.pre_click_pause_s)
+            if is_cancelled():
+                return "Cancelled before click.", None
+            self.backend.click(sx, sy, button=action.button, clicks=action.clicks)
+            return f"Executed {action.short_description()} (screen {sx}, {sy}).", (action.x, action.y)
+
+        if t == "move":
+            if action.x is None or action.y is None:
+                raise ValueError("move action requires x and y coordinates")
+            sx, sy = monitor.norm_to_screen(action.x, action.y)
+            if self.on_cursor_preview:
+                self.on_cursor_preview(action.x, action.y, "Moving cursor")
+            if self.tracker:
+                self.tracker.register_synthetic_mouse(sx, sy, duration_s=speed.move_duration_s)
+            self.backend.move_to(sx, sy, duration=speed.move_duration_s)
+            return f"Moved cursor to ({action.x}, {action.y}).", None
+
+        if t == "drag":
+            if None in (action.x, action.y, action.to_x, action.to_y):
+                raise ValueError("drag action requires x, y, to_x, and to_y")
+            sx, sy = monitor.norm_to_screen(action.x, action.y)  # type: ignore[arg-type]
+            tx, ty = monitor.norm_to_screen(action.to_x, action.to_y)  # type: ignore[arg-type]
+            if self.on_cursor_preview:
+                self.on_cursor_preview(action.to_x, action.to_y, "Dragging")  # type: ignore[arg-type]
+            drag_dur = max(0.25, speed.move_duration_s * 1.4)
+            if self.tracker:
+                self.tracker.register_synthetic_mouse(tx, ty, duration_s=drag_dur + 0.25)
+            self.backend.drag_to(sx, sy, tx, ty, duration=drag_dur, button=action.button)
+            return f"Dragged from ({action.x}, {action.y}) to ({action.to_x}, {action.to_y}).", (
+                action.to_x,  # type: ignore[return-value]
+                action.to_y,
+            )
+
+        if t == "type_text":
+            text = action.text or ""
+            est_dur = len(text) * speed.typing_interval_s + 0.3
+            if self.tracker:
+                self.tracker.register_synthetic_keyboard(duration_s=est_dur)
+            self.backend.type_text(text, interval=speed.typing_interval_s, press_enter=action.press_enter)
+            return f"Typed {len(text)} characters.", None
+
+        if t == "press_key":
+            if self.tracker:
+                self.tracker.register_synthetic_keyboard(duration_s=0.25)
+            self.backend.press_keys(action.keys)
+            return f"Pressed {'+'.join(action.keys)}.", None
+
+        if t == "scroll":
+            nx = 500 if action.x is None else action.x
+            ny = 500 if action.y is None else action.y
+            sx, sy = monitor.norm_to_screen(nx, ny)
+            if self.tracker:
+                self.tracker.register_synthetic_mouse(sx, sy, duration_s=0.3)
+            self.backend.scroll(sx, sy, dx=action.dx, dy=action.dy)
+            return f"Scrolled (dx={action.dx}, dy={action.dy}) at ({nx}, {ny}).", None
+
+        if t == "wait":
+            deadline = time.monotonic() + action.seconds
+            while time.monotonic() < deadline:
+                if is_cancelled():
+                    return "Wait cancelled.", None
+                time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
+            return f"Waited {action.seconds:.1f}s.", None
+
+        return f"No-op for action type '{t}'.", None

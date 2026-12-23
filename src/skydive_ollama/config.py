@@ -1,0 +1,173 @@
+"""Persistent user configuration for Skydive Ollama."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+ActionSpeed = Literal["deliberate", "balanced", "fast"]
+AgentMode = Literal["auto", "act", "guide"]
+
+DEFAULT_BLOCKED_APPS = [
+    "1Password",
+    "Bitwarden",
+    "KeePass",
+    "Keychain Access",
+    "Passwords",
+    "LastPass",
+    "Dashlane",
+]
+
+RECOMMENDED_VISION_MODELS = [
+    ("qwen3-vl:8b", "Best all-around computer-use & OCR (6.2 GB, 8-12 GB VRAM)"),
+    ("qwen3-vl:4b", "Fast & lightweight for laptops (3.3 GB, 6-8 GB VRAM)"),
+    ("qwen2.5vl:7b", "Proven GUI grounding & bounding boxes (6.0 GB, 8-12 GB VRAM)"),
+    ("gemma4:e4b", "Fast multimodal option for 8 GB cards (6.6 GB)"),
+    ("qwen3.8:27b", "High-accuracy flagship for 24 GB+ VRAM (18 GB)"),
+    ("qwen3-vl:32b", "Maximum Qwen3-VL grounding accuracy (21 GB, 24 GB+ VRAM)"),
+]
+
+
+class SpeedProfile(BaseModel):
+    """Timing parameters controlling how fast Skydive moves, clicks, and types."""
+
+    move_duration_s: float
+    pre_click_pause_s: float
+    typing_interval_s: float
+    post_action_settle_s: float
+
+
+SPEED_PROFILES: dict[ActionSpeed, SpeedProfile] = {
+    "deliberate": SpeedProfile(
+        move_duration_s=0.55,
+        pre_click_pause_s=0.35,
+        typing_interval_s=0.045,
+        post_action_settle_s=0.75,
+    ),
+    "balanced": SpeedProfile(
+        move_duration_s=0.25,
+        pre_click_pause_s=0.14,
+        typing_interval_s=0.018,
+        post_action_settle_s=0.40,
+    ),
+    "fast": SpeedProfile(
+        move_duration_s=0.08,
+        pre_click_pause_s=0.04,
+        typing_interval_s=0.005,
+        post_action_settle_s=0.20,
+    ),
+}
+
+
+class VoiceConfig(BaseModel):
+    """Local offline speech-to-text settings (powered by faster-whisper)."""
+
+    enabled: bool = True
+    start_muted: bool = False
+    whisper_model: str = "base.en"
+    device: str = "auto"
+    compute_type: str = "int8"
+    input_device: int | None = None
+    sample_rate: int = 16000
+    vad_rms_threshold: float = 0.018
+    silence_duration_s: float = 1.05
+    min_speech_duration_s: float = 0.35
+    stop_phrases: list[str] = Field(
+        default_factory=lambda: ["stop", "stop skydive", "cancel", "abort", "halt"]
+    )
+
+
+class AppearanceConfig(BaseModel):
+    """Visual styling for the floating panel and transparent screen overlay."""
+
+    panel_bg: str = "#11141c"
+    panel_text: str = "#f3f6fb"
+    accent_color: str = "#38bdf8"
+    overlay_color: str = "#38bdf8"
+    panel_opacity: float = Field(default=0.94, ge=0.4, le=1.0)
+    show_screen_border_glow: bool = True
+
+
+class SafetyConfig(BaseModel):
+    """Human-in-the-loop and privacy safeguards."""
+
+    confirm_risky_actions: bool = True
+    pause_on_human_input: bool = True
+    human_mouse_tolerance_px: int = 48
+    double_esc_window_s: float = 1.0
+    blocked_apps: list[str] = Field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))
+    risky_text_patterns: list[str] = Field(
+        default_factory=lambda: [
+            "rm -rf",
+            "sudo ",
+            "mkfs",
+            "dd if=",
+            "shutdown",
+            "reboot",
+            "format ",
+            "drop table",
+            "delete from",
+        ]
+    )
+
+
+class SkydiveConfig(BaseModel):
+    """Top-level configuration for Skydive Ollama."""
+
+    ollama_url: str = "http://localhost:11434"
+    model: str = "qwen3-vl:8b"
+    request_timeout_s: float = 90.0
+    mode: AgentMode = "auto"
+    action_speed: ActionSpeed = "balanced"
+    monitor_index: int = 1
+    capture_max_width: int = Field(default=1280, ge=640, le=3840)
+    show_coordinate_grid: bool = True
+    max_steps_per_task: int = Field(default=25, ge=1, le=200)
+    keep_recent_images: int = Field(default=2, ge=1, le=6)
+    temperature: float = Field(default=0.1, ge=0.0, le=1.5)
+    custom_instructions: str = ""
+    toggle_hotkey: str = "ctrl+space"
+    mic_hotkey: str = "cmd+d" if platform.system() == "Darwin" else "ctrl+d"
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    appearance: AppearanceConfig = Field(default_factory=AppearanceConfig)
+    safety: SafetyConfig = Field(default_factory=SafetyConfig)
+
+    def speed_profile(self) -> SpeedProfile:
+        return SPEED_PROFILES[self.action_speed]
+
+    @classmethod
+    def default_config_path(cls) -> Path:
+        if os.environ.get("SKYDIVE_OLLAMA_CONFIG"):
+            return Path(os.environ["SKYDIVE_OLLAMA_CONFIG"]).expanduser()
+        if platform.system() == "Windows":
+            base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+            return base / "skydive-ollama" / "config.json"
+        if platform.system() == "Darwin":
+            return Path.home() / "Library" / "Application Support" / "skydive-ollama" / "config.json"
+        xdg = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+        return xdg / "skydive-ollama" / "config.json"
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> SkydiveConfig:
+        target = path or cls.default_config_path()
+        if not target.exists():
+            return cls()
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+            return cls.model_validate(raw)
+        except Exception:
+            return cls()
+
+    def save(self, path: Path | None = None) -> Path:
+        target = path or self.default_config_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(self.model_dump(mode="json"), indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return target
