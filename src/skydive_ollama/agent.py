@@ -294,11 +294,7 @@ class SkydiveAgent:
                 if self._stop_event.is_set():
                     break
 
-                active_model = (
-                    self.config.devin.model
-                    if self.config.provider == "devin-fed"
-                    else self.config.model
-                )
+                active_model = self.config.active_model_name()
                 self._set_state("thinking", f"Thinking ({self.config.active_model_label()})...")
                 messages = self._build_ollama_messages(turn_prompt, frame.base64_jpeg)
 

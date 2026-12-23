@@ -52,7 +52,7 @@ def build_system_prompt(config: SkydiveConfig, mode_override: AgentMode | None =
             f"{config.custom_instructions.strip()}\n"
         )
 
-    return f"""You are Skydive (local Ollama edition), a real-time desktop computer-use and teaching assistant running on {os_name}.
+    return f"""You are STRATOS (Dilly AI 2.0), a real-time desktop computer-use and teaching assistant running on {os_name}.
 You see the user's live screen and return ONE JSON decision per turn.
 
 COORDINATE SYSTEM:

@@ -1,4 +1,4 @@
-"""Common vision-model provider interface and factory (Ollama + Devin-Fed CLI)."""
+"""Common vision-model provider interface and factory (Ollama + OpenAI/Devin/Gemini/Anthropic CLIs)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from .models import AgentDecision
 
 
 class ProviderError(RuntimeError):
-    """Base error raised by any Skydive model provider (Ollama or Devin-Fed CLI)."""
+    """Base error raised by any STRATOS model provider."""
 
 
 @dataclass
@@ -24,7 +24,7 @@ class ProviderModelInfo:
 
 
 class VisionProvider(Protocol):
-    """Protocol implemented by both OllamaClient and DevinFedClient."""
+    """Protocol implemented by OllamaClient, DevinFedClient, and CodingCliClient."""
 
     def health_check(self) -> tuple[bool, str]: ...
     def list_models(self) -> list[Any]: ...
@@ -41,22 +41,36 @@ class VisionProvider(Protocol):
 
 def create_provider(config: SkydiveConfig) -> VisionProvider:
     """Instantiate the configured vision provider."""
+    if config.provider == "ollama":
+        from .ollama_client import OllamaClient
+
+        return OllamaClient(
+            base_url=config.ollama_url,
+            timeout_s=config.request_timeout_s,
+        )
+
     if config.provider == "devin-fed":
         from .devin_client import DevinFedClient
 
         return DevinFedClient(
-            binary=config.devin.binary,
+            binary=config.devin.binary or config.cli.binary or "devin-fed",
             transport=config.devin.transport,
-            default_model=config.devin.model,
-            config_path=config.devin.config_path,
+            default_model=config.devin.model or config.cli.model,
+            config_path=config.devin.config_path or config.cli.config_path,
             permission_mode=config.devin.permission_mode,
-            extra_args=config.devin.extra_args,
+            extra_args=config.devin.extra_args or config.cli.extra_args,
             timeout_s=config.request_timeout_s,
         )
 
-    from .ollama_client import OllamaClient
+    from .coding_cli_client import CodingCliClient
 
-    return OllamaClient(
-        base_url=config.ollama_url,
+    return CodingCliClient(
+        provider=config.provider,
+        binary=config.cli.binary,
+        transport=config.cli.transport,
+        default_model=config.cli.model,
+        config_path=config.cli.config_path,
+        acp_args=config.cli.acp_args,
+        extra_args=config.cli.extra_args,
         timeout_s=config.request_timeout_s,
     )

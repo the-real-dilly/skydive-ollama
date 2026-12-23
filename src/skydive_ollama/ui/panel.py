@@ -118,7 +118,7 @@ class SkydivePanel(QWidget):
         self._mic_muted = config.voice.start_muted or not config.voice.enabled
         self._log_visible = False
 
-        self.setWindowTitle("Skydive for Ollama")
+        self.setWindowTitle("Dilly AI 2.0 — STRATOS")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -145,7 +145,7 @@ class SkydivePanel(QWidget):
 
         status_col = QVBoxLayout()
         status_col.setSpacing(0)
-        self.title_label = QLabel("Skydive · Ollama", self)
+        self.title_label = QLabel("STRATOS · Dilly AI 2.0", self)
         self.title_label.setObjectName("titleLabel")
         self.status_label = QLabel("Ready — press Ctrl+Space or talk", self)
         self.status_label.setObjectName("statusLabel")
@@ -234,7 +234,7 @@ class SkydivePanel(QWidget):
         self.input_field = QLineEdit(self)
         self.input_field.setObjectName("promptInput")
         self.input_field.setPlaceholderText(
-            "Tell Skydive what to do, steer mid-task, or ask 'Show me where...'"
+            "Tell STRATOS what to do, steer mid-task, or ask 'Show me where...'"
         )
         self.input_field.returnPressed.connect(self._submit_input)
         input_row.addWidget(self.input_field, stretch=1)
@@ -298,7 +298,7 @@ class SkydivePanel(QWidget):
         self.orb.set_accent(accent)
         self.setWindowOpacity(config.appearance.panel_opacity)
 
-        self.title_label.setText(f"Skydive · {config.active_model_label()}")
+        self.title_label.setText(f"STRATOS · {config.active_model_label()}")
         self._update_mode_buttons(config.mode)
         self.set_mic_state(enabled=config.voice.enabled, muted=self._mic_muted)
 

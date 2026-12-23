@@ -1,4 +1,4 @@
-"""CLI entry point and diagnostics command for Skydive (Ollama & Devin-Fed CLI)."""
+"""CLI entry point and diagnostics command for Dilly AI 2.0 — STRATOS."""
 
 from __future__ import annotations
 
@@ -6,27 +6,39 @@ import argparse
 import logging
 import sys
 
-from . import __version__
+from . import __app_name__, __version__
 from .capture import ScreenCapturer
-from .config import RECOMMENDED_VISION_MODELS, DevinFedConfig, SkydiveConfig
+from .config import CLI_PROVIDER_DEFAULTS, RECOMMENDED_VISION_MODELS, DevinFedConfig, SkydiveConfig
 from .providers import ProviderError, create_provider
 from .voice import voice_dependencies_available
+
+PROVIDER_CHOICES = (
+    "ollama",
+    "openai",
+    "devin-fed",
+    "devin",
+    "gemini",
+    "anthropic",
+    "custom-cli",
+)
 
 
 def run_diagnostics(config: SkydiveConfig) -> int:
     """Verify active provider connectivity, available models, monitors, and local voice setup."""
-    print(f"Skydive v{__version__}")
+    print(f"{__app_name__} v{__version__}")
     print(f"Config path: {SkydiveConfig.default_config_path()}")
     print(f"Provider:    {config.provider}")
-    if config.provider == "devin-fed":
-        print(f"Devin CLI:   {config.devin.binary} (transport: {config.devin.transport})")
-        print(
-            f"Devin cfg:   {config.devin.config_path or DevinFedConfig.default_fed_config_path()}"
-        )
-        print(f"Model:       {config.devin.model or '(devin-fed default)'}")
-    else:
+    if config.provider == "ollama":
         print(f"Ollama URL:  {config.ollama_url}")
         print(f"Model:       {config.model}")
+    elif config.provider == "devin-fed":
+        print(f"Devin CLI:   {config.devin.binary} (transport: {config.devin.transport})")
+        print(f"Devin cfg:   {config.devin.config_path or DevinFedConfig.default_fed_config_path()}")
+        print(f"Model:       {config.devin.model or '(devin-fed default)'}")
+    else:
+        default_bin = CLI_PROVIDER_DEFAULTS.get(config.provider, {}).get("binary", "")
+        print(f"CLI binary:  {config.cli.binary or default_bin} (transport: {config.cli.transport})")
+        print(f"Model:       {config.cli.model or '(CLI default)'}")
     print(f"Mode:        {config.mode} | Speed: {config.action_speed}")
     print()
 
@@ -38,12 +50,12 @@ def run_diagnostics(config: SkydiveConfig) -> int:
         if ok:
             try:
                 models = provider.list_models()
-                active_model = config.devin.model if config.provider == "devin-fed" else config.model
+                active_model = config.active_model_name()
                 if config.provider == "ollama":
                     vision_models = [m for m in models if getattr(m, "is_vision", False)]
                     print(f"[OK] Found {len(models)} model(s) ({len(vision_models)} vision-capable):")
                 else:
-                    print(f"[OK] Found {len(models)} Devin-Fed model(s):")
+                    print(f"[OK] Available {config.provider} model(s) ({len(models)}):")
                 for m in models:
                     marker = "*" if m.name == active_model else " "
                     print(f"  {marker} {m.display_label}")
@@ -74,32 +86,41 @@ def run_diagnostics(config: SkydiveConfig) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="skydive-ollama",
-        description="Your own local version of OpenAI Skydive powered by Ollama or Devin-Fed CLI.",
+        prog="stratos",
+        description=(
+            "Dilly AI 2.0 — STRATOS: real-time desktop computer-use & teaching overlay agent "
+            "supporting Ollama, OpenAI Codex CLI, Devin / Devin-Fed CLI, Gemini CLI, and Anthropic Claude Code."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
         "--provider",
-        choices=("ollama", "devin-fed"),
-        help="Backend provider: ollama (default) or devin-fed (Federal Devin CLI)",
+        choices=PROVIDER_CHOICES,
+        help="Backend provider: ollama, openai (codex), devin-fed, devin, gemini, anthropic (claude), or custom-cli",
     )
     parser.add_argument("--url", help="Ollama server URL (default: http://localhost:11434)")
     parser.add_argument(
         "--model",
-        help="Model name (e.g. qwen3-vl:8b for Ollama, or opus / sonnet / swe-1.6 for devin-fed)",
+        help="Model name (e.g. qwen3-vl:8b, gpt-5.4, opus, gemini-2.5-pro, sonnet)",
     )
     parser.add_argument(
+        "--cli-binary",
         "--devin-binary",
-        help="Devin-Fed CLI binary name or path (default: devin-fed)",
+        dest="cli_binary",
+        help="Override coding CLI binary name or path (e.g. codex, devin-fed, gemini, claude)",
     )
     parser.add_argument(
+        "--cli-transport",
         "--devin-transport",
-        choices=("acp", "print"),
-        help="Devin-Fed CLI transport: acp (persistent JSON-RPC stdio, default) or print (--print)",
+        dest="cli_transport",
+        choices=("auto", "acp", "print", "headless"),
+        help="Coding CLI transport: auto (default), acp (JSON-RPC stdio), or headless/--print",
     )
     parser.add_argument(
+        "--cli-config",
         "--devin-config",
-        help="Optional explicit Devin-Fed config.json path",
+        dest="cli_config",
+        help="Optional explicit CLI config.json path",
     )
     parser.add_argument(
         "--mode",
@@ -135,17 +156,35 @@ def main(argv: list[str] | None = None) -> int:
         config.provider = args.provider
     if args.url:
         config.ollama_url = args.url
-    if args.devin_binary:
-        config.devin.binary = args.devin_binary
-    if args.devin_transport:
-        config.devin.transport = args.devin_transport
-    if args.devin_config:
-        config.devin.config_path = args.devin_config
-    if args.model:
+
+    if args.cli_binary:
         if config.provider == "devin-fed":
+            config.devin.binary = args.cli_binary
+        else:
+            config.cli.binary = args.cli_binary
+
+    if args.cli_transport:
+        if config.provider == "devin-fed":
+            config.devin.transport = "print" if args.cli_transport in ("print", "headless") else "acp"
+        else:
+            config.cli.transport = (
+                "headless" if args.cli_transport == "print" else args.cli_transport
+            )
+
+    if args.cli_config:
+        if config.provider == "devin-fed":
+            config.devin.config_path = args.cli_config
+        else:
+            config.cli.config_path = args.cli_config
+
+    if args.model:
+        if config.provider == "ollama":
+            config.model = args.model
+        elif config.provider == "devin-fed":
             config.devin.model = args.model
         else:
-            config.model = args.model
+            config.cli.model = args.model
+
     if args.mode:
         config.mode = args.mode
     if args.speed:

@@ -209,13 +209,13 @@ class SkydiveApplication:
         ok, status = self.provider.health_check()
         self.panel.append_log(status)
         if not ok:
-            if self.config.provider == "devin-fed":
+            if self.config.provider == "ollama":
                 self.panel.show_reply(
-                    f"{status}\nMake sure `{self.config.devin.binary}` is installed and signed in (`{self.config.devin.binary} auth login`), or switch providers in Settings."
+                    f"{status}\nMake sure Ollama is running (`ollama serve`) and pull a vision model like `ollama pull {self.config.model}`, or pick OpenAI / Devin / Gemini / Anthropic CLI in Settings."
                 )
             else:
                 self.panel.show_reply(
-                    f"{status}\nMake sure Ollama is running (`ollama serve`) and pull a vision model like `ollama pull {self.config.model}`, or switch to Devin-Fed CLI in Settings."
+                    f"{status}\nVerify your CLI login or switch providers in Settings."
                 )
 
         if self._enable_global_hooks:
@@ -244,10 +244,10 @@ class SkydiveApplication:
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.tray = QSystemTrayIcon(_make_tray_icon(self.config.appearance.accent_color))
-        self.tray.setToolTip("Skydive (Ollama & Devin-Fed)")
+        self.tray.setToolTip("Dilly AI 2.0 — STRATOS")
 
         menu = QMenu()
-        show_action = QAction("Show / Hide Panel (Ctrl+Space)", menu)
+        show_action = QAction("Show / Hide STRATOS Panel (Ctrl+Space)", menu)
         show_action.triggered.connect(self._toggle_panel_visibility)
         menu.addAction(show_action)
 
@@ -264,7 +264,7 @@ class SkydiveApplication:
         menu.addAction(settings_action)
 
         menu.addSeparator()
-        quit_action = QAction("Quit Skydive", menu)
+        quit_action = QAction("Quit STRATOS", menu)
         quit_action.triggered.connect(QApplication.quit)
         menu.addAction(quit_action)
 
@@ -349,6 +349,7 @@ class SkydiveApplication:
             new_cfg.provider != self.config.provider
             or new_cfg.ollama_url != self.config.ollama_url
             or new_cfg.devin != self.config.devin
+            or new_cfg.cli != self.config.cli
         )
         voice_changed = (
             new_cfg.voice.enabled != self.config.voice.enabled
@@ -400,7 +401,7 @@ class SkydiveApplication:
 def run_desktop_app(config: SkydiveConfig) -> int:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("Skydive")
+    app.setApplicationName("Dilly AI 2.0 — STRATOS")
 
     controller = SkydiveApplication(config=config)
     app.aboutToQuit.connect(controller.shutdown)

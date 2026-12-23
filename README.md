@@ -1,17 +1,29 @@
-# Skydive for Ollama (+ Devin-Fed CLI)
+# Dilly AI 2.0 — STRATOS
 
-Your own **local, private, cross-platform version of OpenAI Skydive** — powered by **Ollama vision models** or the **Devin Federal CLI (`devin-fed`)**, plus **offline Whisper voice**.
+**Desktop intelligence at the speed of thought.** A local, private, cross-platform real-time computer-use & teaching overlay agent — powered by **Ollama** or **any major Coding CLI (OpenAI Codex, Devin / Devin-Fed, Google Gemini, Anthropic Claude Code, or any ACP CLI)**, plus **offline Whisper voice**.
 
-See your screen continuously, speak or type commands in the same session, steer tasks mid-flight, let it click & type across any desktop app, or switch to **Guide mode** so it teaches you with glowing on-screen pointers, highlights, and dismissible sticky notes.
+- **Interactive Demo & Downloads**: https://dillion.dillonmay.com/dilly-ai/stratos/
+- **CLI Commands**: `stratos` (alias: `skydive-ollama`)
+
+See your screen continuously, speak or type commands in the same session, steer tasks mid-flight, let STRATOS click & type across any desktop app, or switch to **Guide mode** so it teaches you with glowing on-screen pointers, highlights, and dismissible sticky notes.
 
 ---
 
+## Supported Backends (Hot-Swappable in Settings or CLI)
+
+| Provider | CLI Flag | Default Binary & Transport | Auth |
+|---|---|---|---|
+| **Ollama** | `--provider ollama` | Local/remote HTTP (`localhost:11434`) | Local / none |
+| **OpenAI Codex CLI** | `--provider openai` | `codex exec --image ...` (or ACP) | `codex login` |
+| **Devin Federal CLI** | `--provider devin-fed` | `devin-fed acp` (or `--print`) | `devin-fed auth login` |
+| **Devin CLI** | `--provider devin` | `devin acp` (or `--print`) | `devin auth login` |
+| **Google Gemini CLI** | `--provider gemini` | `gemini --acp` (or `gemini -p`) | `gemini` login / `GEMINI_API_KEY` |
+| **Anthropic Claude Code** | `--provider anthropic` | `claude -p --output-format json` (or ACP) | `claude` login / `ANTHROPIC_API_KEY` |
+| **Custom Coding CLI** | `--provider custom-cli` | Any ACP or headless binary (`--cli-binary`) | Your CLI auth |
+
 ## Features
 
-- **Dual Model Backends (Hot-Swappable in Settings or CLI)** —
-  - **Ollama**: Connects to local or remote Ollama (`http://localhost:11434` or `--url http://gpu-box:11434`), auto-discovers vision models, and uses structured JSON schema output (`format`).
-  - **Devin-Fed CLI (`devin-fed`)**: Connects directly to your authenticated Federal Devin CLI via **ACP (`devin-fed acp`)** over stdio JSON-RPC (fast persistent session with native base64 image blocks) or non-interactive **`--print`** mode. Automatically detects `devin-fed` login (`devin-fed auth status`), Federal config path (`%APPDATA%\devin\devin-fed\config.json` / `~/.config/devin/devin-fed/config.json`), and provisioned models (`devin-fed models list --format json`).
-- **Floating Top-Center Skydive Pill** — Draggable, always-on-top translucent bar (`Ctrl+Space` to show/hide) with an animated status orb, inline prompt bar for typing or steering mid-task, and on-screen replies.
+- **Floating Top-Center STRATOS Pill** — Draggable, always-on-top translucent bar (`Ctrl+Space` to show/hide) with an animated status orb, inline prompt bar for typing or steering mid-task, and on-screen replies.
 - **Act & Guide (Teach) Modes** —
   - **Auto**: Automatically acts on tasks or draws teaching overlays when you say *"show me where..."*
   - **Act**: Moves the mouse smoothly, clicks, drags, scrolls, types, and presses hotkeys with animated click ripples.
@@ -20,10 +32,10 @@ See your screen continuously, speak or type commands in the same session, steer 
 - **Offline Voice + Text in One Session** —
   - Local speech recognition via `faster-whisper` with energy VAD and live audio orb pulse.
   - Toggle mic anytime via the panel button or `Cmd+D` (macOS) / `Ctrl+D` (Windows/Linux).
-  - Say **"stop"** or **"cancel"** out loud to abort immediately.
+  - Say **"stop"**, **"stop stratos"**, or **"cancel"** out loud to abort immediately.
 - **Safety & Human-First Controls** —
-  - **Double-tap `Esc` within 1 second** (or click **Stop**) for an instant emergency stop (also cancels in-flight `devin-fed` ACP/`--print` calls).
-  - **Human Input Supersedes Agent**: Move your mouse or start typing and Skydive pauses automatically so you keep control.
+  - **Double-tap `Esc` within 1 second** (or click **Stop**) for an instant emergency stop (also cancels in-flight ACP/headless CLI calls).
+  - **Human Input Supersedes Agent**: Move your mouse or start typing and STRATOS pauses automatically so you keep control.
   - **Risky Action Review Gate**: Dual-layer check (model risk flag + deterministic heuristics for destructive shell commands, deletes, sends, payments, quit shortcuts) pauses with an inline **Approve / Deny** banner.
   - **Privacy Shield**: Configurable app blocklist (1Password, Bitwarden, KeePass, Keychain Access, etc.) automatically pauses capture whenever a sensitive app is focused.
 - **Customizable** — Action speed (`Deliberate`, `Balanced`, `Fast`), persistent custom instructions, target monitor picker, and custom panel/text/overlay colors.
@@ -32,9 +44,38 @@ See your screen continuously, speak or type commands in the same session, steer 
 
 ## Quickstart
 
-### Option A: Connect to Ollama
+### One-Click Install
 
-Install Ollama from [ollama.com](https://ollama.com), then pull a vision model that fits your GPU / Apple Silicon memory:
+- **macOS / Linux**: Download [`install-mac-linux.sh`](installers/install-mac-linux.sh) (or unzip the release bundle) and run `bash install-mac-linux.sh`.
+- **Windows (PowerShell)**: Download [`install-windows.ps1`](installers/install-windows.ps1) (or unzip the release bundle) and run `powershell -ExecutionPolicy Bypass -File install-windows.ps1`.
+
+### Launch with Any Backend
+
+```bash
+# Ollama (local GPU / Apple Silicon)
+ollama pull qwen3-vl:8b
+stratos
+
+# OpenAI Codex CLI
+stratos --provider openai --model gpt-5.4
+
+# Devin Federal CLI (ACP stdio by default)
+stratos --provider devin-fed --model opus
+
+# Standard Devin CLI
+stratos --provider devin
+
+# Google Gemini CLI (native ACP stdio)
+stratos --provider gemini --model gemini-2.5-pro
+
+# Anthropic Claude Code CLI
+stratos --provider anthropic --model sonnet
+
+# Diagnostics for any backend:
+stratos --provider devin-fed --check
+```
+
+### Recommended Ollama Vision Models
 
 | Model | Pull Command | Approx. Size | Best For |
 |---|---|---|---|
@@ -45,30 +86,7 @@ Install Ollama from [ollama.com](https://ollama.com), then pull a vision model t
 | **Qwen3.8 27B** | `ollama pull qwen3.8:27b` | 18 GB | High-accuracy flagship (24 GB+ VRAM) |
 | **Qwen3-VL 32B** | `ollama pull qwen3-vl:32b` | 21 GB | Maximum Qwen3-VL accuracy (24 GB+ VRAM) |
 
-### Option B: Connect to Devin-Fed CLI (`devin-fed`)
-
-Make sure `devin-fed` is installed and signed in:
-
-```bash
-devin-fed auth status          # If not logged in, run: devin-fed auth login
-devin-fed models list          # See models provisioned for your Federal org
-```
-
-Then run Skydive with `--provider devin-fed` (or switch to **Devin-Fed CLI** anytime inside the Settings dialog):
-
-```bash
-# Verify devin-fed binary, login, and models:
-skydive-ollama --provider devin-fed --check
-
-# Launch using fast persistent ACP over stdio (default):
-skydive-ollama --provider devin-fed
-
-# Optionally pick a specific model, custom binary path, or --print transport:
-skydive-ollama --provider devin-fed --model opus --devin-transport acp
-skydive-ollama --provider devin-fed --devin-binary /path/to/devin-fed --devin-transport print
-```
-
-### Install `skydive-ollama`
+### Manual Install from Source
 
 Requires **Python 3.10+**.
 
@@ -88,15 +106,15 @@ pip install -e .
 ### Verify & Launch
 
 ```bash
-skydive-ollama --check
-skydive-ollama
+stratos --check
+stratos
 ```
 
 Optional CLI flags:
 
 ```bash
-skydive-ollama --model qwen3-vl:8b --url http://localhost:11434 --mode auto --speed balanced
-skydive-ollama --provider devin-fed --mode guide --no-voice    # Teach-only overlay via Devin-Fed
+stratos --model qwen3-vl:8b --url http://localhost:11434 --mode auto --speed balanced
+stratos --provider devin-fed --mode guide --no-voice    # Teach-only overlay via Devin-Fed
 ```
 
 ---

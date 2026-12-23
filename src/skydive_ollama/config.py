@@ -12,7 +12,16 @@ from pydantic import BaseModel, Field
 
 ActionSpeed = Literal["deliberate", "balanced", "fast"]
 AgentMode = Literal["auto", "act", "guide"]
-ProviderType = Literal["ollama", "devin-fed"]
+ProviderType = Literal[
+    "ollama",
+    "openai",
+    "devin-fed",
+    "devin",
+    "gemini",
+    "anthropic",
+    "custom-cli",
+]
+CliTransport = Literal["auto", "acp", "headless"]
 DevinTransport = Literal["acp", "print"]
 
 DEFAULT_BLOCKED_APPS = [
@@ -34,9 +43,54 @@ RECOMMENDED_VISION_MODELS = [
     ("qwen3-vl:32b", "Maximum Qwen3-VL grounding accuracy (21 GB, 24 GB+ VRAM)"),
 ]
 
+CLI_PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
+    "openai": {
+        "label": "OpenAI Codex CLI",
+        "binary": "codex",
+        "transport": "headless",
+        "model_hint": "gpt-5.4 / o3 / default",
+        "auth_hint": "Sign in once with `codex login` (or set OPENAI_API_KEY).",
+    },
+    "devin-fed": {
+        "label": "Devin-Fed CLI",
+        "binary": "devin-fed",
+        "transport": "acp",
+        "model_hint": "opus / sonnet / swe-1.6 / default",
+        "auth_hint": "Sign in once with `devin-fed auth login`.",
+    },
+    "devin": {
+        "label": "Devin CLI",
+        "binary": "devin",
+        "transport": "acp",
+        "model_hint": "opus / sonnet / swe-1.6 / default",
+        "auth_hint": "Sign in once with `devin auth login`.",
+    },
+    "gemini": {
+        "label": "Google Gemini CLI",
+        "binary": "gemini",
+        "transport": "acp",
+        "model_hint": "gemini-2.5-pro / gemini-2.5-flash / default",
+        "auth_hint": "Sign in once with `gemini` (Google Account or GEMINI_API_KEY).",
+    },
+    "anthropic": {
+        "label": "Anthropic Claude Code CLI",
+        "binary": "claude",
+        "transport": "headless",
+        "model_hint": "sonnet / opus / haiku / default",
+        "auth_hint": "Sign in once with `claude` (Claude account or ANTHROPIC_API_KEY).",
+    },
+    "custom-cli": {
+        "label": "Custom Coding CLI",
+        "binary": "",
+        "transport": "acp",
+        "model_hint": "optional model flag",
+        "auth_hint": "Point to any ACP-compatible or headless coding CLI binary.",
+    },
+}
+
 
 class SpeedProfile(BaseModel):
-    """Timing parameters controlling how fast Skydive moves, clicks, and types."""
+    """Timing parameters controlling how fast STRATOS moves, clicks, and types."""
 
     move_duration_s: float
     pre_click_pause_s: float
@@ -80,7 +134,7 @@ class VoiceConfig(BaseModel):
     silence_duration_s: float = 1.05
     min_speech_duration_s: float = 0.35
     stop_phrases: list[str] = Field(
-        default_factory=lambda: ["stop", "stop skydive", "cancel", "abort", "halt"]
+        default_factory=lambda: ["stop", "stop stratos", "stop skydive", "cancel", "abort", "halt"]
     )
 
 
@@ -119,7 +173,7 @@ class SafetyConfig(BaseModel):
 
 
 class DevinFedConfig(BaseModel):
-    """Configuration for connecting to the Devin Federal CLI (`devin-fed`)."""
+    """Configuration for Devin / Devin-Fed CLI."""
 
     binary: str = "devin-fed"
     transport: DevinTransport = "acp"
@@ -138,13 +192,25 @@ class DevinFedConfig(BaseModel):
         return xdg / "devin" / "devin-fed" / "config.json"
 
 
+class CodingCliConfig(BaseModel):
+    """Universal settings for OpenAI Codex, Devin, Gemini, Anthropic Claude Code, or custom CLIs."""
+
+    binary: str = ""
+    transport: CliTransport = "auto"
+    model: str = ""
+    config_path: str = ""
+    acp_args: list[str] = Field(default_factory=list)
+    extra_args: list[str] = Field(default_factory=list)
+
+
 class SkydiveConfig(BaseModel):
-    """Top-level configuration for Skydive (supports Ollama and Devin-Fed CLI)."""
+    """Top-level configuration for Dilly AI 2.0 — STRATOS."""
 
     provider: ProviderType = "ollama"
     ollama_url: str = "http://localhost:11434"
     model: str = "qwen3-vl:8b"
     devin: DevinFedConfig = Field(default_factory=DevinFedConfig)
+    cli: CodingCliConfig = Field(default_factory=CodingCliConfig)
     request_timeout_s: float = 90.0
     mode: AgentMode = "auto"
     action_speed: ActionSpeed = "balanced"
@@ -161,11 +227,18 @@ class SkydiveConfig(BaseModel):
     appearance: AppearanceConfig = Field(default_factory=AppearanceConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
 
-    def active_model_label(self) -> str:
+    def active_model_name(self) -> str:
+        if self.provider == "ollama":
+            return self.model
         if self.provider == "devin-fed":
-            model = self.devin.model.strip() or "default"
-            return f"devin-fed · {model}"
-        return self.model
+            return self.devin.model.strip() or self.cli.model.strip()
+        return self.cli.model.strip()
+
+    def active_model_label(self) -> str:
+        if self.provider == "ollama":
+            return self.model
+        model = self.active_model_name() or "default"
+        return f"{self.provider} · {model}"
 
     def speed_profile(self) -> SpeedProfile:
         return SPEED_PROFILES[self.action_speed]
