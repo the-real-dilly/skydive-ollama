@@ -14,7 +14,7 @@ from .capture import ScreenCapturer
 from .config import SkydiveConfig
 from .executor import DesktopExecutor
 from .models import MonitorBounds, OverlayAnnotation
-from .ollama_client import OllamaClient
+from .providers import VisionProvider, create_provider
 from .safety import GlobalInputMonitor, HumanInputTracker
 from .ui.overlay import ScreenOverlayWindow
 from .ui.panel import SkydivePanel
@@ -59,7 +59,7 @@ def _make_tray_icon(accent_hex: str = "#38bdf8") -> QIcon:
 
 
 class SkydiveApplication:
-    """Top-level controller coordinating UI windows, Ollama agent, voice listener, and global hooks."""
+    """Top-level controller coordinating UI windows, model provider, voice listener, and hooks."""
 
     def __init__(self, config: SkydiveConfig, enable_global_hooks: bool = True) -> None:
         self.config = config
@@ -68,10 +68,7 @@ class SkydiveApplication:
         self.monitors = self._detect_monitors()
         self.active_monitor = self._pick_monitor(config.monitor_index)
 
-        self.ollama = OllamaClient(
-            base_url=config.ollama_url,
-            timeout_s=config.request_timeout_s,
-        )
+        self.provider: VisionProvider = create_provider(config)
         self.tracker = HumanInputTracker(
             tolerance_px=config.safety.human_mouse_tolerance_px
         )
@@ -81,7 +78,7 @@ class SkydiveApplication:
         )
         self.agent = SkydiveAgent(
             config=config,
-            ollama=self.ollama,
+            ollama=self.provider,
             capturer=self.capturer,
             executor=self.executor,
             tracker=self.tracker,
@@ -143,7 +140,15 @@ class SkydiveApplication:
         screen = QApplication.primaryScreen()
         if screen is not None:
             geo = screen.geometry()
-            return [MonitorBounds(index=1, left=geo.left(), top=geo.top(), width=geo.width(), height=geo.height())]
+            return [
+                MonitorBounds(
+                    index=1,
+                    left=geo.left(),
+                    top=geo.top(),
+                    width=geo.width(),
+                    height=geo.height(),
+                )
+            ]
         return [MonitorBounds(index=1, left=0, top=0, width=1920, height=1080)]
 
     def _pick_monitor(self, index: int) -> MonitorBounds:
@@ -200,13 +205,18 @@ class SkydiveApplication:
         self.panel.show()
         self.panel.raise_()
 
-        # Check Ollama connection upfront and inform user clearly if unreachable.
-        ok, status = self.ollama.health_check()
+        # Check active provider upfront and show clear setup hints if needed.
+        ok, status = self.provider.health_check()
         self.panel.append_log(status)
         if not ok:
-            self.panel.show_reply(
-                f"{status}\nMake sure Ollama is running (`ollama serve`) and pull a vision model like `ollama pull {self.config.model}`."
-            )
+            if self.config.provider == "devin-fed":
+                self.panel.show_reply(
+                    f"{status}\nMake sure `{self.config.devin.binary}` is installed and signed in (`{self.config.devin.binary} auth login`), or switch providers in Settings."
+                )
+            else:
+                self.panel.show_reply(
+                    f"{status}\nMake sure Ollama is running (`ollama serve`) and pull a vision model like `ollama pull {self.config.model}`, or switch to Devin-Fed CLI in Settings."
+                )
 
         if self._enable_global_hooks:
             self.input_monitor.start()
@@ -226,7 +236,7 @@ class SkydiveApplication:
         self.overlay.clear_annotations()
         self.overlay.close()
         self.panel.close()
-        self.ollama.close()
+        self.provider.close()
         if self.tray is not None:
             self.tray.hide()
 
@@ -234,7 +244,7 @@ class SkydiveApplication:
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.tray = QSystemTrayIcon(_make_tray_icon(self.config.appearance.accent_color))
-        self.tray.setToolTip("Skydive for Ollama")
+        self.tray.setToolTip("Skydive (Ollama & Devin-Fed)")
 
         menu = QMenu()
         show_action = QAction("Show / Hide Panel (Ctrl+Space)", menu)
@@ -335,7 +345,11 @@ class SkydiveApplication:
             self._apply_new_config(new_cfg)
 
     def _apply_new_config(self, new_cfg: SkydiveConfig) -> None:
-        url_changed = new_cfg.ollama_url != self.config.ollama_url
+        provider_changed = (
+            new_cfg.provider != self.config.provider
+            or new_cfg.ollama_url != self.config.ollama_url
+            or new_cfg.devin != self.config.devin
+        )
         voice_changed = (
             new_cfg.voice.enabled != self.config.voice.enabled
             or new_cfg.voice.whisper_model != self.config.voice.whisper_model
@@ -348,13 +362,15 @@ class SkydiveApplication:
         self.agent.config = new_cfg
         self.input_monitor.safety = new_cfg.safety
 
-        if url_changed:
-            self.ollama.close()
-            self.ollama = OllamaClient(
-                base_url=new_cfg.ollama_url,
-                timeout_s=new_cfg.request_timeout_s,
-            )
-            self.agent.ollama = self.ollama
+        if provider_changed:
+            self.agent.stop("Switching provider")
+            self.provider.close()
+            self.provider = create_provider(new_cfg)
+            self.agent.provider = self.provider
+            ok, status = self.provider.health_check()
+            self.panel.append_log(status)
+            if not ok:
+                self.panel.show_reply(status)
 
         self.active_monitor = self._pick_monitor(new_cfg.monitor_index)
         self.overlay.set_monitor(self.active_monitor)
@@ -384,7 +400,7 @@ class SkydiveApplication:
 def run_desktop_app(config: SkydiveConfig) -> int:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("Skydive for Ollama")
+    app.setApplicationName("Skydive")
 
     controller = SkydiveApplication(config=config)
     app.aboutToQuit.connect(controller.shutdown)

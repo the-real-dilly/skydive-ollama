@@ -298,7 +298,7 @@ class SkydivePanel(QWidget):
         self.orb.set_accent(accent)
         self.setWindowOpacity(config.appearance.panel_opacity)
 
-        self.title_label.setText(f"Skydive · {config.model}")
+        self.title_label.setText(f"Skydive · {config.active_model_label()}")
         self._update_mode_buttons(config.mode)
         self.set_mic_state(enabled=config.voice.enabled, muted=self._mic_muted)
 

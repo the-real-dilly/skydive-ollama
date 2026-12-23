@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from .models import AgentDecision, decision_json_schema, parse_agent_decision
+from .providers import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ def infer_is_vision_model(name: str, families: list[str] | None = None, capabili
     return any(hint in lowered for hint in VISION_MODEL_HINTS)
 
 
-class OllamaError(RuntimeError):
+class OllamaError(ProviderError):
     """Raised when Ollama is unreachable or returns an error."""
 
 
@@ -93,6 +94,12 @@ class OllamaClient:
             timeout=httpx.Timeout(connect=5.0, read=timeout_s, write=30.0, pool=5.0),
             transport=transport,
         )
+
+    def reset_session(self) -> None:
+        """Ollama chat is stateless per request; history is managed by SkydiveAgent."""
+
+    def cancel(self) -> None:
+        """No persistent subprocess to cancel for HTTP Ollama requests."""
 
     def close(self) -> None:
         self._client.close()

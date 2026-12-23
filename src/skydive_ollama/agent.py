@@ -18,8 +18,8 @@ from .models import (
     AgentDecision,
     OverlayAnnotation,
 )
-from .ollama_client import OllamaClient, OllamaError
 from .prompts import build_system_prompt
+from .providers import ProviderError, VisionProvider
 from .safety import HumanInputTracker, evaluate_action_safety
 
 logger = logging.getLogger(__name__)
@@ -47,19 +47,19 @@ class _HistoryTurn:
 
 
 class SkydiveAgent:
-    """Background computer-use & teaching agent loop connected to Ollama."""
+    """Background computer-use & teaching agent loop connected to Ollama or Devin-Fed CLI."""
 
     def __init__(
         self,
         config: SkydiveConfig,
-        ollama: OllamaClient,
+        ollama: VisionProvider,
         capturer: ScreenCapturer,
         executor: DesktopExecutor,
         tracker: HumanInputTracker | None = None,
         callbacks: AgentCallbacks | None = None,
     ) -> None:
         self.config = config
-        self.ollama = ollama
+        self.provider: VisionProvider = ollama
         self.capturer = capturer
         self.executor = executor
         self.tracker = tracker or HumanInputTracker(
@@ -152,6 +152,11 @@ class SkydiveAgent:
         self._approval_granted = False
         self._approval_event.set()
         self.tracker.set_agent_active(False)
+        if hasattr(self.provider, "cancel"):
+            try:
+                self.provider.cancel()
+            except Exception:
+                pass
         self._set_state("idle", reason)
         self.callbacks.on_log(reason)
 
@@ -170,6 +175,11 @@ class SkydiveAgent:
             self._history.clear()
         self._last_click = None
         self._last_thumb = None
+        if hasattr(self.provider, "reset_session"):
+            try:
+                self.provider.reset_session()
+            except Exception:
+                pass
         self.callbacks.on_overlay_cleared()
         self.callbacks.on_log("Reset Skydive session memory.")
 
@@ -284,18 +294,23 @@ class SkydiveAgent:
                 if self._stop_event.is_set():
                     break
 
-                self._set_state("thinking", f"Thinking ({self.config.model})...")
+                active_model = (
+                    self.config.devin.model
+                    if self.config.provider == "devin-fed"
+                    else self.config.model
+                )
+                self._set_state("thinking", f"Thinking ({self.config.active_model_label()})...")
                 messages = self._build_ollama_messages(turn_prompt, frame.base64_jpeg)
 
                 try:
-                    decision = self.ollama.chat_decision(
-                        model=self.config.model,
+                    decision = self.provider.chat_decision(
+                        model=active_model,
                         messages=messages,
                         temperature=self.config.temperature,
                     )
-                except OllamaError as exc:
+                except ProviderError as exc:
                     self.callbacks.on_error(str(exc))
-                    self._set_state("error", "Ollama error")
+                    self._set_state("error", f"{self.config.provider} error")
                     return
 
                 if self._stop_event.is_set():

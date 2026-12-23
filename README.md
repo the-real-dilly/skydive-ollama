@@ -1,28 +1,28 @@
-# Skydive for Ollama
+# Skydive for Ollama (+ Devin-Fed CLI)
 
-Your own **100% local, private, cross-platform version of OpenAI Skydive** — powered by **Ollama vision models** and **offline Whisper voice**.
+Your own **local, private, cross-platform version of OpenAI Skydive** — powered by **Ollama vision models** or the **Devin Federal CLI (`devin-fed`)**, plus **offline Whisper voice**.
 
-See your screen continuously, speak or type commands in the same session, steer tasks mid-flight, let it click & type across any desktop app, or switch to **Guide mode** so it teaches you with glowing on-screen pointers, highlights, and dismissible sticky notes — with zero subscription fees and zero cloud uploads.
+See your screen continuously, speak or type commands in the same session, steer tasks mid-flight, let it click & type across any desktop app, or switch to **Guide mode** so it teaches you with glowing on-screen pointers, highlights, and dismissible sticky notes.
 
 ---
 
 ## Features
 
+- **Dual Model Backends (Hot-Swappable in Settings or CLI)** —
+  - **Ollama**: Connects to local or remote Ollama (`http://localhost:11434` or `--url http://gpu-box:11434`), auto-discovers vision models, and uses structured JSON schema output (`format`).
+  - **Devin-Fed CLI (`devin-fed`)**: Connects directly to your authenticated Federal Devin CLI via **ACP (`devin-fed acp`)** over stdio JSON-RPC (fast persistent session with native base64 image blocks) or non-interactive **`--print`** mode. Automatically detects `devin-fed` login (`devin-fed auth status`), Federal config path (`%APPDATA%\devin\devin-fed\config.json` / `~/.config/devin/devin-fed/config.json`), and provisioned models (`devin-fed models list --format json`).
 - **Floating Top-Center Skydive Pill** — Draggable, always-on-top translucent bar (`Ctrl+Space` to show/hide) with an animated status orb, inline prompt bar for typing or steering mid-task, and on-screen replies.
 - **Act & Guide (Teach) Modes** —
   - **Auto**: Automatically acts on tasks or draws teaching overlays when you say *"show me where..."*
   - **Act**: Moves the mouse smoothly, clicks, drags, scrolls, types, and presses hotkeys with animated click ripples.
   - **Guide**: Hard-blocks mouse/keyboard mutations and only places on-screen **pointers**, **circle/rectangle highlights**, and **dismissible sticky notes** (each with its own `×` button).
-- **Tuned for Local Ollama Vision Models** —
-  - Connects to local or remote Ollama (`http://localhost:11434` or `--url http://gpu-box:11434`).
-  - Auto-discovers installed models and highlights vision-capable ones.
-  - Uses Ollama structured JSON schema output (`format`) + an optional invisible **0–1000 normalized coordinate grid** and **last-click crosshair** composited onto the frame sent to Ollama to dramatically boost click accuracy on 4B–32B local VLMs.
+- **Precision Visual Grounding** — Composites an optional invisible **0–1000 normalized coordinate grid** and **last-click crosshair** onto the frame sent to the model so click coordinates stay accurate.
 - **Offline Voice + Text in One Session** —
   - Local speech recognition via `faster-whisper` with energy VAD and live audio orb pulse.
   - Toggle mic anytime via the panel button or `Cmd+D` (macOS) / `Ctrl+D` (Windows/Linux).
   - Say **"stop"** or **"cancel"** out loud to abort immediately.
 - **Safety & Human-First Controls** —
-  - **Double-tap `Esc` within 1 second** (or click **Stop**) for an instant emergency stop.
+  - **Double-tap `Esc` within 1 second** (or click **Stop**) for an instant emergency stop (also cancels in-flight `devin-fed` ACP/`--print` calls).
   - **Human Input Supersedes Agent**: Move your mouse or start typing and Skydive pauses automatically so you keep control.
   - **Risky Action Review Gate**: Dual-layer check (model risk flag + deterministic heuristics for destructive shell commands, deletes, sends, payments, quit shortcuts) pauses with an inline **Approve / Deny** banner.
   - **Privacy Shield**: Configurable app blocklist (1Password, Bitwarden, KeePass, Keychain Access, etc.) automatically pauses capture whenever a sensitive app is focused.
@@ -32,7 +32,7 @@ See your screen continuously, speak or type commands in the same session, steer 
 
 ## Quickstart
 
-### 1. Install Ollama & pull a vision model
+### Option A: Connect to Ollama
 
 Install Ollama from [ollama.com](https://ollama.com), then pull a vision model that fits your GPU / Apple Silicon memory:
 
@@ -45,7 +45,30 @@ Install Ollama from [ollama.com](https://ollama.com), then pull a vision model t
 | **Qwen3.8 27B** | `ollama pull qwen3.8:27b` | 18 GB | High-accuracy flagship (24 GB+ VRAM) |
 | **Qwen3-VL 32B** | `ollama pull qwen3-vl:32b` | 21 GB | Maximum Qwen3-VL accuracy (24 GB+ VRAM) |
 
-### 2. Install `skydive-ollama`
+### Option B: Connect to Devin-Fed CLI (`devin-fed`)
+
+Make sure `devin-fed` is installed and signed in:
+
+```bash
+devin-fed auth status          # If not logged in, run: devin-fed auth login
+devin-fed models list          # See models provisioned for your Federal org
+```
+
+Then run Skydive with `--provider devin-fed` (or switch to **Devin-Fed CLI** anytime inside the Settings dialog):
+
+```bash
+# Verify devin-fed binary, login, and models:
+skydive-ollama --provider devin-fed --check
+
+# Launch using fast persistent ACP over stdio (default):
+skydive-ollama --provider devin-fed
+
+# Optionally pick a specific model, custom binary path, or --print transport:
+skydive-ollama --provider devin-fed --model opus --devin-transport acp
+skydive-ollama --provider devin-fed --devin-binary /path/to/devin-fed --devin-transport print
+```
+
+### Install `skydive-ollama`
 
 Requires **Python 3.10+**.
 
@@ -62,17 +85,10 @@ pip install -e ".[voice]"
 pip install -e .
 ```
 
-### 3. Verify your setup
+### Verify & Launch
 
 ```bash
 skydive-ollama --check
-```
-
-This checks your Ollama server, lists detected vision models, verifies display geometry, and confirms whether local Whisper voice dependencies are ready.
-
-### 4. Launch Skydive
-
-```bash
 skydive-ollama
 ```
 
@@ -80,7 +96,7 @@ Optional CLI flags:
 
 ```bash
 skydive-ollama --model qwen3-vl:8b --url http://localhost:11434 --mode auto --speed balanced
-skydive-ollama --mode guide --no-voice    # Teach-only overlay, text input
+skydive-ollama --provider devin-fed --mode guide --no-voice    # Teach-only overlay via Devin-Fed
 ```
 
 ---

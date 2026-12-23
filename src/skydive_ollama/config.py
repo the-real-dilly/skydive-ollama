@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 
 ActionSpeed = Literal["deliberate", "balanced", "fast"]
 AgentMode = Literal["auto", "act", "guide"]
+ProviderType = Literal["ollama", "devin-fed"]
+DevinTransport = Literal["acp", "print"]
 
 DEFAULT_BLOCKED_APPS = [
     "1Password",
@@ -116,11 +118,33 @@ class SafetyConfig(BaseModel):
     )
 
 
-class SkydiveConfig(BaseModel):
-    """Top-level configuration for Skydive Ollama."""
+class DevinFedConfig(BaseModel):
+    """Configuration for connecting to the Devin Federal CLI (`devin-fed`)."""
 
+    binary: str = "devin-fed"
+    transport: DevinTransport = "acp"
+    model: str = ""
+    config_path: str = ""
+    permission_mode: str = "normal"
+    extra_args: list[str] = Field(default_factory=list)
+
+    @staticmethod
+    def default_fed_config_path() -> Path:
+        """Resolve the standard Federal Devin CLI config location for the current OS."""
+        if platform.system() == "Windows":
+            base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+            return base / "devin" / "devin-fed" / "config.json"
+        xdg = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+        return xdg / "devin" / "devin-fed" / "config.json"
+
+
+class SkydiveConfig(BaseModel):
+    """Top-level configuration for Skydive (supports Ollama and Devin-Fed CLI)."""
+
+    provider: ProviderType = "ollama"
     ollama_url: str = "http://localhost:11434"
     model: str = "qwen3-vl:8b"
+    devin: DevinFedConfig = Field(default_factory=DevinFedConfig)
     request_timeout_s: float = 90.0
     mode: AgentMode = "auto"
     action_speed: ActionSpeed = "balanced"
@@ -136,6 +160,12 @@ class SkydiveConfig(BaseModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     appearance: AppearanceConfig = Field(default_factory=AppearanceConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
+
+    def active_model_label(self) -> str:
+        if self.provider == "devin-fed":
+            model = self.devin.model.strip() or "default"
+            return f"devin-fed · {model}"
+        return self.model
 
     def speed_profile(self) -> SpeedProfile:
         return SPEED_PROFILES[self.action_speed]

@@ -1,4 +1,4 @@
-"""Tabbed Settings Dialog for Ollama models, action speed, voice, privacy, and appearance."""
+"""Tabbed Settings Dialog for Provider (Ollama / Devin-Fed CLI), speed, voice, privacy, and colors."""
 
 from __future__ import annotations
 
@@ -16,19 +16,22 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QStackedWidget,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from ..config import RECOMMENDED_VISION_MODELS, SkydiveConfig
+from ..config import RECOMMENDED_VISION_MODELS, DevinFedConfig, SkydiveConfig
+from ..devin_client import DevinFedClient
 from ..models import MonitorBounds
-from ..ollama_client import OllamaClient, OllamaError
+from ..ollama_client import OllamaClient
+from ..providers import ProviderError
 
 
 class SettingsDialog(QDialog):
-    """Modal dialog for configuring Skydive Ollama."""
+    """Modal dialog for configuring Skydive (Ollama and Devin-Fed CLI)."""
 
     def __init__(
         self,
@@ -37,14 +40,14 @@ class SettingsDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Skydive for Ollama — Settings")
-        self.setMinimumSize(560, 460)
+        self.setWindowTitle("Skydive — Settings")
+        self.setMinimumSize(600, 500)
         self._config = config.model_copy(deep=True)
         self._monitors = monitors or [MonitorBounds(index=1, left=0, top=0, width=1920, height=1080)]
 
         layout = QVBoxLayout(self)
         tabs = QTabWidget(self)
-        tabs.addTab(self._build_ollama_tab(), "Ollama & Screen")
+        tabs.addTab(self._build_provider_tab(), "Provider & Screen")
         tabs.addTab(self._build_behavior_tab(), "Behavior")
         tabs.addTab(self._build_voice_tab(), "Voice")
         tabs.addTab(self._build_safety_tab(), "Safety & Privacy")
@@ -59,58 +62,137 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+        self._on_provider_changed()
         self._refresh_models()
 
-    def _build_ollama_tab(self) -> QWidget:
+    def _build_provider_tab(self) -> QWidget:
         tab = QWidget(self)
-        form = QFormLayout(tab)
+        outer = QVBoxLayout(tab)
 
-        url_row = QHBoxLayout()
-        self.url_edit = QLineEdit(self._config.ollama_url, tab)
+        top_form = QFormLayout()
+        provider_row = QHBoxLayout()
+        self.provider_combo = QComboBox(tab)
+        self.provider_combo.addItem("Ollama (Local / Remote Vision Server)", "ollama")
+        self.provider_combo.addItem("Devin-Fed CLI (Federal Devin via ACP / --print)", "devin-fed")
+        p_idx = self.provider_combo.findData(self._config.provider)
+        if p_idx >= 0:
+            self.provider_combo.setCurrentIndex(p_idx)
+        self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
+
         test_btn = QPushButton("Test & Refresh", tab)
         test_btn.clicked.connect(self._refresh_models)
-        url_row.addWidget(self.url_edit, stretch=1)
-        url_row.addWidget(test_btn)
-        form.addRow("Ollama URL:", url_row)
+        provider_row.addWidget(self.provider_combo, stretch=1)
+        provider_row.addWidget(test_btn)
+        top_form.addRow("Backend Provider:", provider_row)
 
-        self.conn_status = QLabel("Click 'Test & Refresh' to check Ollama.", tab)
+        self.conn_status = QLabel("Click 'Test & Refresh' to verify provider connection.", tab)
         self.conn_status.setWordWrap(True)
-        form.addRow("Status:", self.conn_status)
+        top_form.addRow("Status:", self.conn_status)
+        outer.addLayout(top_form)
 
-        self.model_combo = QComboBox(tab)
-        self.model_combo.setEditable(True)
-        self.model_combo.setEditText(self._config.model)
-        form.addRow("Vision Model:", self.model_combo)
+        # Stacked provider-specific settings
+        self.provider_stack = QStackedWidget(tab)
+        self.provider_stack.addWidget(self._build_ollama_pane())
+        self.provider_stack.addWidget(self._build_devin_pane())
+        outer.addWidget(self.provider_stack)
 
-        rec_lines = "\n".join(f"• ollama pull {name} — {desc}" for name, desc in RECOMMENDED_VISION_MODELS[:4])
-        rec_label = QLabel(f"Recommended local vision models:\n{rec_lines}", tab)
-        rec_label.setWordWrap(True)
-        rec_label.setStyleSheet("color: #64748b; font-size: 11px;")
-        form.addRow("", rec_label)
-
+        # Shared screen capture settings
+        screen_form = QFormLayout()
         self.monitor_combo = QComboBox(tab)
         for m in self._monitors:
             self.monitor_combo.addItem(f"Display {m.index} ({m.width}×{m.height})", m.index)
         idx = self.monitor_combo.findData(self._config.monitor_index)
         if idx >= 0:
             self.monitor_combo.setCurrentIndex(idx)
-        form.addRow("Target Monitor:", self.monitor_combo)
+        screen_form.addRow("Target Monitor:", self.monitor_combo)
 
         self.grid_check = QCheckBox(
-            "Overlay 0-1000 coordinate grid on images sent to Ollama (improves click accuracy)",
+            "Overlay 0-1000 coordinate grid on images sent to the model (improves click accuracy)",
             tab,
         )
         self.grid_check.setChecked(self._config.show_coordinate_grid)
-        form.addRow("Grounding:", self.grid_check)
+        screen_form.addRow("Grounding:", self.grid_check)
 
         self.capture_width_spin = QSpinBox(tab)
         self.capture_width_spin.setRange(640, 2560)
         self.capture_width_spin.setSingleStep(128)
         self.capture_width_spin.setValue(self._config.capture_max_width)
         self.capture_width_spin.setSuffix(" px")
-        form.addRow("Max Capture Width:", self.capture_width_spin)
+        screen_form.addRow("Max Capture Width:", self.capture_width_spin)
+        outer.addLayout(screen_form)
 
         return tab
+
+    def _build_ollama_pane(self) -> QWidget:
+        pane = QWidget(self)
+        form = QFormLayout(pane)
+
+        self.url_edit = QLineEdit(self._config.ollama_url, pane)
+        form.addRow("Ollama URL:", self.url_edit)
+
+        self.model_combo = QComboBox(pane)
+        self.model_combo.setEditable(True)
+        self.model_combo.setEditText(self._config.model)
+        form.addRow("Ollama Vision Model:", self.model_combo)
+
+        rec_lines = "\n".join(
+            f"• ollama pull {name} — {desc}" for name, desc in RECOMMENDED_VISION_MODELS[:3]
+        )
+        rec_label = QLabel(f"Recommended local vision models:\n{rec_lines}", pane)
+        rec_label.setWordWrap(True)
+        rec_label.setStyleSheet("color: #64748b; font-size: 11px;")
+        form.addRow("", rec_label)
+        return pane
+
+    def _build_devin_pane(self) -> QWidget:
+        pane = QWidget(self)
+        form = QFormLayout(pane)
+
+        self.devin_binary_edit = QLineEdit(self._config.devin.binary, pane)
+        self.devin_binary_edit.setPlaceholderText("devin-fed (or full path to devin-fed binary)")
+        form.addRow("CLI Binary:", self.devin_binary_edit)
+
+        self.devin_transport_combo = QComboBox(pane)
+        self.devin_transport_combo.addItem(
+            "ACP over stdio (Recommended — fast persistent session + native image blocks)",
+            "acp",
+        )
+        self.devin_transport_combo.addItem(
+            "Non-interactive --print (Stateless per-step CLI call)",
+            "print",
+        )
+        t_idx = self.devin_transport_combo.findData(self._config.devin.transport)
+        if t_idx >= 0:
+            self.devin_transport_combo.setCurrentIndex(t_idx)
+        form.addRow("Transport:", self.devin_transport_combo)
+
+        self.devin_model_combo = QComboBox(pane)
+        self.devin_model_combo.setEditable(True)
+        self.devin_model_combo.setEditText(self._config.devin.model)
+        self.devin_model_combo.lineEdit().setPlaceholderText(
+            "Leave empty for your devin-fed default model (or click Test & Refresh)"
+        )
+        form.addRow("Devin-Fed Model:", self.devin_model_combo)
+
+        self.devin_config_edit = QLineEdit(self._config.devin.config_path, pane)
+        self.devin_config_edit.setPlaceholderText(
+            f"Auto ({DevinFedConfig.default_fed_config_path()})"
+        )
+        form.addRow("Config Path (optional):", self.devin_config_edit)
+
+        hint = QLabel(
+            "Uses your existing `devin-fed auth login` credentials. "
+            "Run `devin-fed auth status` in a terminal to verify login.",
+            pane,
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #64748b; font-size: 11px;")
+        form.addRow("", hint)
+        return pane
+
+    def _on_provider_changed(self) -> None:
+        provider = self.provider_combo.currentData()
+        self.provider_stack.setCurrentIndex(1 if provider == "devin-fed" else 0)
 
     def _build_behavior_tab(self) -> QWidget:
         tab = QWidget(self)
@@ -137,7 +219,7 @@ class SettingsDialog(QDialog):
         self.temp_spin.setRange(0.0, 1.5)
         self.temp_spin.setSingleStep(0.05)
         self.temp_spin.setValue(self._config.temperature)
-        form.addRow("Temperature:", self.temp_spin)
+        form.addRow("Temperature (Ollama):", self.temp_spin)
 
         self.custom_instructions_edit = QTextEdit(tab)
         self.custom_instructions_edit.setPlaceholderText(
@@ -275,6 +357,13 @@ class SettingsDialog(QDialog):
             self._style_color_button(self._color_buttons[key], hex_val)
 
     def _refresh_models(self) -> None:
+        provider = self.provider_combo.currentData() or "ollama"
+        if provider == "devin-fed":
+            self._refresh_devin_models()
+        else:
+            self._refresh_ollama_models()
+
+    def _refresh_ollama_models(self) -> None:
         url = self.url_edit.text().strip() or "http://localhost:11434"
         current_model = self.model_combo.currentText().strip() or self._config.model
         try:
@@ -292,21 +381,50 @@ class SettingsDialog(QDialog):
                     self.model_combo.setCurrentIndex(idx)
                 else:
                     self.model_combo.setEditText(current_model)
-        except OllamaError as exc:
+        except ProviderError as exc:
             self.conn_status.setText(str(exc))
+
+    def _refresh_devin_models(self) -> None:
+        binary = self.devin_binary_edit.text().strip() or "devin-fed"
+        transport = self.devin_transport_combo.currentData() or "acp"
+        cfg_path = self.devin_config_edit.text().strip()
+        current_model = self.devin_model_combo.currentText().strip()
+        try:
+            with DevinFedClient(binary=binary, transport=transport, config_path=cfg_path) as client:
+                ok, status = client.health_check()
+                self.conn_status.setText(status)
+                if not ok:
+                    return
+                models = client.list_models()
+                self.devin_model_combo.clear()
+                self.devin_model_combo.addItem("(Use devin-fed default model)", "")
+                for m in models:
+                    self.devin_model_combo.addItem(m.display_label, m.name)
+                idx = self.devin_model_combo.findData(current_model)
+                if idx >= 0:
+                    self.devin_model_combo.setCurrentIndex(idx)
+                else:
+                    self.devin_model_combo.setEditText(current_model)
+        except ProviderError as exc:
+            self.conn_status.setText(str(exc))
+
+    def _selected_combo_value(self, combo: QComboBox, fallback: str) -> str:
+        selected_data = combo.currentData()
+        text_val = combo.currentText().strip()
+        if selected_data is not None and combo.currentText() == combo.itemText(combo.currentIndex()):
+            return str(selected_data)
+        return text_val or fallback
 
     def updated_config(self) -> SkydiveConfig:
         cfg = self._config.model_copy(deep=True)
+        cfg.provider = self.provider_combo.currentData() or "ollama"
         cfg.ollama_url = self.url_edit.text().strip() or "http://localhost:11434"
+        cfg.model = self._selected_combo_value(self.model_combo, cfg.model)
 
-        selected_data = self.model_combo.currentData()
-        text_val = self.model_combo.currentText().strip()
-        if selected_data and self.model_combo.currentText() == self.model_combo.itemText(
-            self.model_combo.currentIndex()
-        ):
-            cfg.model = str(selected_data)
-        else:
-            cfg.model = text_val or cfg.model
+        cfg.devin.binary = self.devin_binary_edit.text().strip() or "devin-fed"
+        cfg.devin.transport = self.devin_transport_combo.currentData() or "acp"
+        cfg.devin.model = self._selected_combo_value(self.devin_model_combo, "")
+        cfg.devin.config_path = self.devin_config_edit.text().strip()
 
         cfg.monitor_index = int(self.monitor_combo.currentData() or 1)
         cfg.show_coordinate_grid = self.grid_check.isChecked()
