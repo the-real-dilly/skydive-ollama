@@ -320,6 +320,8 @@ class SkydiveAgent:
                 self.callbacks.on_log(
                     f"[Step {steps + 1}] {decision.status} — {decision.action.short_description()}"
                 )
+                if decision.thought:
+                    self.callbacks.on_log(f"[Thinking] {decision.thought.strip()}")
                 if decision.message:
                     self.callbacks.on_message(decision.message)
 

@@ -177,6 +177,7 @@ class SafetyConfig(BaseModel):
 
     confirm_risky_actions: bool = True
     pause_on_human_input: bool = True
+    pause_on_mouse_move: bool = False  # moving your mouse no longer interrupts the agent
     human_mouse_tolerance_px: int = 48
     double_esc_window_s: float = 1.0
     blocked_apps: list[str] = Field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))

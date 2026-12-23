@@ -253,7 +253,11 @@ class GlobalInputMonitor:
 
         def on_mouse_move(x: int, y: int) -> None:
             try:
-                if self.safety.pause_on_human_input and self.tracker.check_mouse_move(x, y):
+                if (
+                    self.safety.pause_on_human_input
+                    and self.safety.pause_on_mouse_move
+                    and self.tracker.check_mouse_move(x, y)
+                ):
                     self.on_human_takeover("mouse movement")
             except Exception:
                 pass
