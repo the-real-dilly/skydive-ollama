@@ -18,6 +18,19 @@ ActionType = Literal[
     "press_key",
     "scroll",
     "wait",
+    "speak",
+    "open_url",
+    "generate_image",
+    "copy",
+    "paste",
+    "open_app",
+    "fetch_url",
+    "run_command",
+    "remember",
+    "watch_screen",
+    "read_file",
+    "write_file",
+    "list_files",
     # On-screen teaching / guidance overlay actions
     "point",
     "highlight",
@@ -34,7 +47,27 @@ MouseButton = Literal["left", "right", "middle"]
 HighlightShape = Literal["rect", "circle"]
 
 DESKTOP_MUTATING_ACTIONS: frozenset[str] = frozenset(
-    {"click", "move", "drag", "type_text", "press_key", "scroll"}
+    {
+        "click",
+        "move",
+        "drag",
+        "type_text",
+        "press_key",
+        "scroll",
+        "speak",
+        "open_url",
+        "generate_image",
+        "copy",
+        "paste",
+        "open_app",
+        "fetch_url",
+        "run_command",
+        "remember",
+        "watch_screen",
+        "read_file",
+        "write_file",
+        "list_files",
+    }
 )
 OVERLAY_ACTIONS: frozenset[str] = frozenset({"point", "highlight", "note", "clear_overlay"})
 
@@ -56,10 +89,12 @@ class ActionSpec(BaseModel):
     keys: list[str] = Field(default_factory=list)
     dx: int = 0
     dy: int = 0
-    seconds: float = Field(default=1.0, ge=0.1, le=15.0)
+    seconds: float = Field(default=1.0, ge=0.1, le=300.0)
     label: str | None = None
     shape: HighlightShape = "rect"
     color: str | None = None
+    url: str | None = None
+    path: str | None = None
 
     def short_description(self) -> str:
         t = self.type
@@ -83,6 +118,38 @@ class ActionSpec(BaseModel):
             return f"Scroll {direction} at ({self.x}, {self.y})"
         if t == "wait":
             return f"Wait {self.seconds:.1f}s"
+        if t == "speak":
+            preview = (self.text or "")[:40]
+            suffix = "…" if self.text and len(self.text) > 40 else ""
+            return f'Speak "{preview}{suffix}"'
+        if t == "open_url":
+            return f"Open {self.url or self.text or ''}".strip()
+        if t == "generate_image":
+            preview = (self.text or "")[:36]
+            suffix = "…" if self.text and len(self.text) > 36 else ""
+            return f'Generate & paste image "{preview}{suffix}"'
+        if t == "copy":
+            return "Copy to clipboard"
+        if t == "paste":
+            return "Paste from clipboard" + (" + Enter" if self.press_enter else "")
+        if t == "open_app":
+            return f"Open app: {self.text or self.label or ''}".strip()
+        if t == "fetch_url":
+            return f"Fetch {self.url or self.text or ''}".strip()
+        if t == "run_command":
+            preview = (self.text or "")[:40]
+            return f'Run command: "{preview}"'
+        if t == "remember":
+            preview = (self.text or "")[:40]
+            return f'Remember: "{preview}"'
+        if t == "watch_screen":
+            return f"Watch screen for changes (up to {self.seconds:.0f}s)"
+        if t == "read_file":
+            return f"Read file {self.path or self.text or ''}".strip()
+        if t == "write_file":
+            return f"Write file {self.path or ''}".strip()
+        if t == "list_files":
+            return f"List files in {self.path or self.text or '~'}".strip()
         if t == "point":
             return f"Point at ({self.x}, {self.y}): {self.label or ''}".strip(": ")
         if t == "highlight":
@@ -115,6 +182,13 @@ class AgentDecision(BaseModel):
     risk_level: RiskLevel = "safe"
     risk_reason: str | None = None
     action: ActionSpec
+    extra_actions: list[ActionSpec] = Field(
+        default_factory=list,
+        description="Optional follow-up desktop actions executed in order without re-capturing the screen",
+    )
+
+    def all_actions(self) -> list[ActionSpec]:
+        return [self.action, *self.extra_actions]
 
 
 class OverlayAnnotation(BaseModel):
@@ -158,8 +232,69 @@ class MonitorBounds(BaseModel):
         return sw, sh
 
 
+def _action_json_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "type": {
+                "type": "string",
+                "enum": [
+                    "click",
+                    "move",
+                    "drag",
+                    "type_text",
+                    "press_key",
+                    "scroll",
+                    "wait",
+                    "speak",
+                    "open_url",
+                    "generate_image",
+                    "copy",
+                    "paste",
+                    "open_app",
+                    "fetch_url",
+                    "run_command",
+                    "remember",
+                    "watch_screen",
+                    "read_file",
+                    "write_file",
+                    "list_files",
+                    "point",
+                    "highlight",
+                    "note",
+                    "clear_overlay",
+                    "message",
+                    "ask_user",
+                    "done",
+                ],
+            },
+            "x": {"type": ["integer", "null"]},
+            "y": {"type": ["integer", "null"]},
+            "to_x": {"type": ["integer", "null"]},
+            "to_y": {"type": ["integer", "null"]},
+            "width": {"type": ["integer", "null"]},
+            "height": {"type": ["integer", "null"]},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "clicks": {"type": "integer"},
+            "text": {"type": ["string", "null"]},
+            "press_enter": {"type": "boolean"},
+            "keys": {"type": "array", "items": {"type": "string"}},
+            "dx": {"type": "integer"},
+            "dy": {"type": "integer"},
+            "seconds": {"type": "number"},
+            "label": {"type": ["string", "null"]},
+            "shape": {"type": "string", "enum": ["rect", "circle"]},
+            "color": {"type": ["string", "null"]},
+            "url": {"type": ["string", "null"]},
+            "path": {"type": ["string", "null"]},
+        },
+        "required": ["type"],
+    }
+
+
 def decision_json_schema() -> dict[str, Any]:
     """Return a clean JSON schema suitable for Ollama's structured output `format` field."""
+    action_schema = _action_json_schema()
     return {
         "type": "object",
         "properties": {
@@ -168,48 +303,8 @@ def decision_json_schema() -> dict[str, Any]:
             "message": {"type": ["string", "null"]},
             "risk_level": {"type": "string", "enum": ["safe", "moderate", "risky"]},
             "risk_reason": {"type": ["string", "null"]},
-            "action": {
-                "type": "object",
-                "properties": {
-                    "type": {
-                        "type": "string",
-                        "enum": [
-                            "click",
-                            "move",
-                            "drag",
-                            "type_text",
-                            "press_key",
-                            "scroll",
-                            "wait",
-                            "point",
-                            "highlight",
-                            "note",
-                            "clear_overlay",
-                            "message",
-                            "ask_user",
-                            "done",
-                        ],
-                    },
-                    "x": {"type": ["integer", "null"]},
-                    "y": {"type": ["integer", "null"]},
-                    "to_x": {"type": ["integer", "null"]},
-                    "to_y": {"type": ["integer", "null"]},
-                    "width": {"type": ["integer", "null"]},
-                    "height": {"type": ["integer", "null"]},
-                    "button": {"type": "string", "enum": ["left", "right", "middle"]},
-                    "clicks": {"type": "integer"},
-                    "text": {"type": ["string", "null"]},
-                    "press_enter": {"type": "boolean"},
-                    "keys": {"type": "array", "items": {"type": "string"}},
-                    "dx": {"type": "integer"},
-                    "dy": {"type": "integer"},
-                    "seconds": {"type": "number"},
-                    "label": {"type": ["string", "null"]},
-                    "shape": {"type": "string", "enum": ["rect", "circle"]},
-                    "color": {"type": ["string", "null"]},
-                },
-                "required": ["type"],
-            },
+            "action": action_schema,
+            "extra_actions": {"type": "array", "items": action_schema},
         },
         "required": ["thought", "status", "risk_level", "action"],
     }
@@ -217,6 +312,126 @@ def decision_json_schema() -> dict[str, Any]:
 
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL | re.IGNORECASE)
+
+
+_ACTION_TYPE_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
+    "left_click": ("click", {"button": "left", "clicks": 1}),
+    "right_click": ("click", {"button": "right", "clicks": 1}),
+    "middle_click": ("click", {"button": "middle", "clicks": 1}),
+    "double_click": ("click", {"button": "left", "clicks": 2}),
+    "triple_click": ("click", {"button": "left", "clicks": 3}),
+    "mouse_move": ("move", {}),
+    "move_mouse": ("move", {}),
+    "left_click_drag": ("drag", {}),
+    "type": ("type_text", {}),
+    "key": ("press_key", {}),
+    "hotkey": ("press_key", {}),
+    "press": ("press_key", {}),
+    "say": ("speak", {}),
+    "talk": ("speak", {}),
+    "open": ("open_url", {}),
+    "create_image": ("generate_image", {}),
+    "make_image": ("generate_image", {}),
+    "draw_image": ("generate_image", {}),
+    "send_image": ("generate_image", {}),
+    "copy_text": ("copy", {}),
+    "paste_text": ("paste", {}),
+    "launch_app": ("open_app", {}),
+    "start_app": ("open_app", {}),
+    "shell": ("run_command", {}),
+    "bash": ("run_command", {}),
+    "cmd": ("run_command", {}),
+    "save_memory": ("remember", {}),
+    "watch": ("watch_screen", {}),
+    "monitor": ("watch_screen", {}),
+}
+
+_TOP_LEVEL_ACTION_FIELDS = (
+    "coordinate",
+    "coordinates",
+    "start_coordinate",
+    "end_coordinate",
+    "to_coordinate",
+    "x",
+    "y",
+    "to_x",
+    "to_y",
+    "width",
+    "height",
+    "button",
+    "clicks",
+    "text",
+    "press_enter",
+    "keys",
+    "key",
+    "dx",
+    "dy",
+    "seconds",
+    "label",
+    "color",
+    "shape",
+    "url",
+    "path",
+)
+
+
+def _normalize_action_dict(action: Any) -> None:
+    if not isinstance(action, dict):
+        return
+
+    raw_type = action.get("type")
+    if isinstance(raw_type, str):
+        key = raw_type.strip().lower()
+        if key in _ACTION_TYPE_ALIASES:
+            canonical, extra = _ACTION_TYPE_ALIASES[key]
+            action["type"] = canonical
+            for k, v in extra.items():
+                action.setdefault(k, v)
+
+    # Unwrap coordinate arrays like {"coordinate": [450, 915]}.
+    for pair_key, xk, yk in (
+        ("coordinate", "x", "y"),
+        ("coordinates", "x", "y"),
+        ("start_coordinate", "x", "y"),
+        ("end_coordinate", "to_x", "to_y"),
+        ("to_coordinate", "to_x", "to_y"),
+    ):
+        pair = action.pop(pair_key, None)
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+            if action.get(xk) is None:
+                action[xk] = pair[0]
+            if action.get(yk) is None:
+                action[yk] = pair[1]
+
+    # Normalize single key string or "ctrl+l" into keys list.
+    single_key = action.pop("key", None)
+    if single_key and not action.get("keys"):
+        action["keys"] = single_key
+    if isinstance(action.get("keys"), str):
+        action["keys"] = [k.strip() for k in action["keys"].split("+") if k.strip()]
+
+    for coord_key in ("x", "y", "to_x", "to_y", "width", "height"):
+        val = action.get(coord_key)
+        if isinstance(val, float):
+            action[coord_key] = int(round(val))
+        if isinstance(action.get(coord_key), int):
+            if coord_key in ("width", "height"):
+                action[coord_key] = max(1, min(1000, action[coord_key]))
+            else:
+                action[coord_key] = max(0, min(1000, action[coord_key]))
+    defaults: dict[str, Any] = {
+        "clicks": 1,
+        "button": "left",
+        "keys": [],
+        "dx": 0,
+        "dy": 0,
+        "seconds": 1.0,
+        "shape": "rect",
+        "press_enter": False,
+    }
+    for key, default in defaults.items():
+        if action.get(key) is None:
+            action[key] = default
 
 
 def parse_agent_decision(raw_text: str) -> AgentDecision:
@@ -237,34 +452,34 @@ def parse_agent_decision(raw_text: str) -> AgentDecision:
     if not isinstance(data, dict):
         raise ValueError("Model response JSON must be an object")
 
-    # Normalize mild schema variations smaller local models occasionally emit.
-    action = data.get("action")
-    if isinstance(action, dict):
-        for coord_key in ("x", "y", "to_x", "to_y", "width", "height"):
-            val = action.get(coord_key)
-            if isinstance(val, float):
-                action[coord_key] = int(round(val))
-            if isinstance(action.get(coord_key), int):
-                if coord_key in ("width", "height"):
-                    action[coord_key] = max(1, min(1000, action[coord_key]))
-                else:
-                    action[coord_key] = max(0, min(1000, action[coord_key]))
-        if action.get("clicks") is None:
-            action["clicks"] = 1
-        if action.get("button") is None:
-            action["button"] = "left"
-        if action.get("keys") is None:
-            action["keys"] = []
-        if action.get("dx") is None:
-            action["dx"] = 0
-        if action.get("dy") is None:
-            action["dy"] = 0
-        if action.get("seconds") is None:
-            action["seconds"] = 1.0
-        if action.get("shape") is None:
-            action["shape"] = "rect"
-        if action.get("press_enter") is None:
-            action["press_enter"] = False
+    # Handle flat computer-use shorthand: {"action": "click", "coordinate": [450, 915]}
+    # or {"type": "click", "x": 450, "y": 915}.
+    raw_action = data.get("action")
+    if isinstance(raw_action, str):
+        built: dict[str, Any] = {"type": raw_action}
+        for field in _TOP_LEVEL_ACTION_FIELDS:
+            if field in data:
+                built[field] = data.pop(field)
+        data["action"] = built
+    elif raw_action is None and isinstance(data.get("type"), str):
+        built = {"type": data.pop("type")}
+        for field in _TOP_LEVEL_ACTION_FIELDS:
+            if field in data:
+                built[field] = data.pop(field)
+        data["action"] = built
+
+    # Normalize mild schema variations models occasionally emit.
+    _normalize_action_dict(data.get("action"))
+    extras = data.get("extra_actions")
+    if isinstance(extras, list):
+        cleaned_extras: list[Any] = []
+        for item in extras:
+            if isinstance(item, dict) and item.get("type"):
+                _normalize_action_dict(item)
+                cleaned_extras.append(item)
+        data["extra_actions"] = cleaned_extras
+    else:
+        data["extra_actions"] = []
 
     if data.get("risk_level") not in ("safe", "moderate", "risky"):
         data["risk_level"] = "safe"

@@ -47,6 +47,9 @@ def create_provider(config: SkydiveConfig) -> VisionProvider:
         return OllamaClient(
             base_url=config.ollama_url,
             timeout_s=config.request_timeout_s,
+            keep_alive=config.ollama_keep_alive,
+            num_predict=config.ollama_num_predict,
+            num_ctx=config.ollama_num_ctx,
         )
 
     if config.provider == "devin-fed":

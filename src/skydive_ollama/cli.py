@@ -84,6 +84,31 @@ def run_diagnostics(config: SkydiveConfig) -> int:
     return exit_code
 
 
+def run_update(config: SkydiveConfig, install: bool) -> int:
+    """Check for (and optionally install) a STRATOS update."""
+    import time
+
+    from .updater import AutoUpdater, UpdateError
+
+    with AutoUpdater(config.updates, __version__) as updater:
+        try:
+            info = updater.check_for_updates(force=True)
+        except UpdateError as exc:
+            print(f"Update check failed: {exc}")
+            return 1
+        config.updates.last_checked_at = time.time()
+        print(info.summary_line)
+        if not (install and info.available):
+            config.save()
+            return 0
+        result = updater.install_update(info, on_progress=print)
+        print(result.message)
+        if result.success and info.commit_sha and info.tag_name == "main":
+            config.updates.installed_commit = info.commit_sha
+        config.save()
+        return 0 if result.success else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stratos",
@@ -124,12 +149,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("auto", "act", "guide"),
-        help="Interaction mode: auto, act (click/type), or guide (teach-only overlay)",
+        choices=("auto", "act", "guide", "cyco"),
+        help="Interaction mode: auto, act (click/type), guide (teach-only), or cyco (auto-accept everything)",
     )
     parser.add_argument(
         "--speed",
-        choices=("deliberate", "balanced", "fast"),
+        choices=("deliberate", "balanced", "fast", "turbo"),
         help="Cursor and typing speed profile",
     )
     parser.add_argument("--no-voice", action="store_true", help="Disable local Whisper voice input")
@@ -138,6 +163,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run provider, model, monitor, and voice diagnostics without launching the GUI",
     )
+    parser.add_argument("--update", action="store_true", help="Check for and install the latest STRATOS")
+    parser.add_argument("--check-update", action="store_true", help="Only check whether an update exists")
+    parser.add_argument("--channel", choices=("releases", "main"), help="Update channel")
+    parser.add_argument("--install-app", action="store_true", help="Install desktop launcher / menu entry")
+    parser.add_argument("--uninstall-app", action="store_true", help="Remove desktop launcher")
     parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
     return parser
 
@@ -191,6 +221,24 @@ def main(argv: list[str] | None = None) -> int:
         config.action_speed = args.speed
     if args.no_voice:
         config.voice.enabled = False
+
+    if args.channel:
+        config.updates.channel = args.channel
+
+    if args.install_app:
+        from .desktop_app import install_desktop_app
+
+        for path in install_desktop_app():
+            print(f"Installed: {path}")
+        return 0
+    if args.uninstall_app:
+        from .desktop_app import uninstall_desktop_app
+
+        for path in uninstall_desktop_app():
+            print(f"Removed: {path}")
+        return 0
+    if args.update or args.check_update:
+        return run_update(config, install=args.update)
 
     if args.check:
         return run_diagnostics(config)

@@ -91,6 +91,39 @@ def match_blocked_app(active_window: str, blocked_apps: list[str]) -> str | None
     return None
 
 
+_GRID_CACHE: dict[tuple[int, int], Image.Image] = {}
+
+
+def _grid_overlay(width: int, height: int) -> Image.Image:
+    """Build (and cache per-resolution) the static 0-1000 grid layer."""
+    key = (width, height)
+    cached = _GRID_CACHE.get(key)
+    if cached is not None:
+        return cached
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    try:
+        font = ImageFont.load_default()
+    except Exception:
+        font = None
+    line_color = (56, 189, 248, 72)
+    label_bg = (15, 23, 42, 175)
+    label_fg = (224, 242, 254, 235)
+    for step in range(100, 1000, 100):
+        x = int(round((step / 1000.0) * width))
+        y = int(round((step / 1000.0) * height))
+        draw.line([(x, 0), (x, height)], fill=line_color, width=1)
+        draw.line([(0, y), (width, y)], fill=line_color, width=1)
+        draw.rectangle([(x - 14, 2), (x + 16, 16)], fill=label_bg)
+        draw.text((x - 11, 3), str(step), fill=label_fg, font=font)
+        draw.rectangle([(2, y - 7), (30, y + 7)], fill=label_bg)
+        draw.text((4, y - 6), str(step), fill=label_fg, font=font)
+    if len(_GRID_CACHE) > 4:
+        _GRID_CACHE.clear()
+    _GRID_CACHE[key] = overlay
+    return overlay
+
+
 def draw_coordinate_grid(
     image: Image.Image,
     last_click: tuple[int, int] | None = None,
@@ -100,33 +133,9 @@ def draw_coordinate_grid(
     Drawn only onto the image copy sent to Ollama so local VLMs can localize buttons accurately.
     """
     annotated = image.convert("RGBA")
-    overlay = Image.new("RGBA", annotated.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
     width, height = annotated.size
-
-    try:
-        font = ImageFont.load_default()
-    except Exception:
-        font = None
-
-    line_color = (56, 189, 248, 72)
-    label_bg = (15, 23, 42, 175)
-    label_fg = (224, 242, 254, 235)
-
-    for step in range(100, 1000, 100):
-        x = int(round((step / 1000.0) * width))
-        y = int(round((step / 1000.0) * height))
-
-        draw.line([(x, 0), (x, height)], fill=line_color, width=1)
-        draw.line([(0, y), (width, y)], fill=line_color, width=1)
-
-        # Top X axis ticks
-        draw.rectangle([(x - 14, 2), (x + 16, 16)], fill=label_bg)
-        draw.text((x - 11, 3), str(step), fill=label_fg, font=font)
-
-        # Left Y axis ticks
-        draw.rectangle([(2, y - 7), (30, y + 7)], fill=label_bg)
-        draw.text((4, y - 6), str(step), fill=label_fg, font=font)
+    combined = Image.alpha_composite(annotated, _grid_overlay(width, height))
+    draw = ImageDraw.Draw(combined)
 
     if last_click is not None:
         lx = int(round((max(0, min(1000, last_click[0])) / 1000.0) * width))
@@ -137,8 +146,7 @@ def draw_coordinate_grid(
         draw.line([(lx - r - 5, ly), (lx + r + 5, ly)], fill=cross_color, width=2)
         draw.line([(lx, ly - r - 5), (lx, ly + r + 5)], fill=cross_color, width=2)
 
-    combined = Image.alpha_composite(annotated, overlay).convert("RGB")
-    return combined
+    return combined.convert("RGB")
 
 
 def compute_thumbnail(image: Image.Image, size: tuple[int, int] = (96, 54)) -> np.ndarray:
@@ -154,15 +162,15 @@ def frame_difference(thumb_a: np.ndarray | None, thumb_b: np.ndarray | None) -> 
     return float(np.mean(np.abs(thumb_a - thumb_b)))
 
 
-def encode_jpeg_base64(image: Image.Image, max_width: int = 1280, quality: int = 82) -> str:
+def encode_jpeg_base64(image: Image.Image, max_width: int = 1280, quality: int = 78) -> str:
     """Resize preserving aspect ratio and encode to base64 JPEG for Ollama vision input."""
     img = image.convert("RGB")
     if img.width > max_width:
         ratio = max_width / float(img.width)
         new_height = max(1, int(round(img.height * ratio)))
-        img = img.resize((max_width, new_height), Image.Resampling.LANCZOS)
+        img = img.resize((max_width, new_height), Image.Resampling.BILINEAR, reducing_gap=2.0)
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=quality, optimize=True)
+    img.save(buf, format="JPEG", quality=quality, optimize=False)
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
@@ -230,6 +238,7 @@ class ScreenCapturer:
         max_width: int = 1280,
         show_grid: bool = True,
         last_click: tuple[int, int] | None = None,
+        jpeg_quality: int = 78,
     ) -> CapturedFrame:
         image, bounds = self.backend.grab_monitor(monitor_index)
         active_window = self.window_title_fn() or ""
@@ -239,11 +248,12 @@ class ScreenCapturer:
             ratio = max_width / float(working.width)
             working = working.resize(
                 (max_width, max(1, int(round(working.height * ratio)))),
-                Image.Resampling.LANCZOS,
+                Image.Resampling.BILINEAR,
+                reducing_gap=2.0,
             )
 
         annotated = draw_coordinate_grid(working, last_click=last_click) if show_grid else working
-        encoded = encode_jpeg_base64(annotated, max_width=max_width)
+        encoded = encode_jpeg_base64(annotated, max_width=max_width, quality=jpeg_quality)
         thumb = compute_thumbnail(working)
 
         return CapturedFrame(

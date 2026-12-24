@@ -86,14 +86,32 @@ class OllamaClient:
         base_url: str = "http://localhost:11434",
         timeout_s: float = 90.0,
         transport: httpx.BaseTransport | None = None,
+        keep_alive: str = "15m",
+        num_predict: int = 1024,
+        num_ctx: int = 8192,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_s = timeout_s
+        self.keep_alive = keep_alive
+        self.num_predict = num_predict
+        self.num_ctx = num_ctx
         self._client = httpx.Client(
             base_url=self.base_url,
             timeout=httpx.Timeout(connect=5.0, read=timeout_s, write=30.0, pool=5.0),
             transport=transport,
         )
+
+    def warmup(self, model: str) -> bool:
+        """Preload the model into VRAM (best-effort) so the first real step is not slow."""
+        try:
+            resp = self._client.post(
+                "/api/chat",
+                json={"model": model, "messages": [], "keep_alive": self.keep_alive},
+                timeout=120.0,
+            )
+            return resp.status_code == 200
+        except httpx.HTTPError:
+            return False
 
     def reset_session(self) -> None:
         """Ollama chat is stateless per request; history is managed by SkydiveAgent."""
@@ -178,38 +196,79 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": False,
+            "keep_alive": self.keep_alive,
+            # Thinking models (e.g. qwen3-vl) otherwise spend the token budget on hidden
+            # reasoning and return empty content.
+            "think": False,
             "options": {
                 "temperature": temperature,
+                "num_predict": self.num_predict if self.num_predict > 0 else -1,
+                "num_ctx": self.num_ctx,
             },
         }
         if use_structured_schema:
             body["format"] = decision_json_schema()
 
-        try:
-            resp = self._client.post("/api/chat", json=body)
-            if resp.status_code == 400 and use_structured_schema:
-                # Older Ollama versions or specific models may reject JSON schema in `format`;
-                # retry with plain `"json"` mode.
-                logger.info("Schema format rejected by Ollama; retrying with format='json'")
-                body["format"] = "json"
-                resp = self._client.post("/api/chat", json=body)
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            detail = ""
-            if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
-                try:
-                    detail = f" — {exc.response.json().get('error', exc.response.text)}"
-                except Exception:
-                    detail = f" — {exc.response.text[:200]}"
-            raise OllamaError(f"Ollama request failed for model '{model}'{detail}: {exc}") from exc
+        def post(payload: dict[str, Any]) -> dict[str, Any]:
+            try:
+                r = self._client.post("/api/chat", json=payload)
+                r.raise_for_status()
+                return r.json()
+            except httpx.HTTPError as exc:
+                detail = ""
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+                    try:
+                        detail = f" — {exc.response.json().get('error', exc.response.text)}"
+                    except Exception:
+                        detail = f" — {exc.response.text[:200]}"
+                raise OllamaError(
+                    f"Ollama request failed for model '{model}'{detail}: {exc}"
+                ) from exc
 
-        data = resp.json()
+        def extract(data: dict[str, Any]) -> str:
+            m = data.get("message")
+            if not isinstance(m, dict):
+                return ""
+            text = str(m.get("content") or "")
+            if not text.strip():
+                # Some thinking models put everything in `thinking`; use it if it holds JSON.
+                think = str(m.get("thinking") or "")
+                if "{" in think and "}" in think:
+                    text = think
+            return text
+
+        # Attempt chain: schema -> plain json -> unconstrained with bigger budget.
+        formats: list[Any] = ([decision_json_schema()] if use_structured_schema else []) + [
+            "json",
+            None,
+        ]
         content = ""
-        msg = data.get("message")
-        if isinstance(msg, dict):
-            content = str(msg.get("content") or "")
+        last_info = ""
+        for i, fmt in enumerate(formats):
+            payload = dict(body)
+            payload["options"] = dict(body["options"])
+            payload.pop("format", None)
+            if fmt is not None:
+                payload["format"] = fmt
+            if i > 0:
+                payload["options"]["num_predict"] = max(self.num_predict, 2048)
+            try:
+                data = post(payload)
+            except OllamaError:
+                if i == len(formats) - 1:
+                    raise
+                continue
+            content = extract(data)
+            last_info = f"done_reason={data.get('done_reason')!r}"
+            if content.strip():
+                break
+            logger.info("Empty Ollama response (attempt %d, %s)", i + 1, last_info)
         if not content.strip():
-            raise OllamaError(f"Ollama returned an empty response for model '{model}'")
+            raise OllamaError(
+                f"Ollama returned an empty response for model '{model}' ({last_info}). "
+                "Try `ollama pull` to refresh the model, restart Ollama, or lower the "
+                "capture width in Settings."
+            )
 
         try:
             return parse_agent_decision(content)

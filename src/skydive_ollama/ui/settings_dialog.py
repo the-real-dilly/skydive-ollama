@@ -47,6 +47,44 @@ class SettingsDialog(QDialog):
         self._config = config.model_copy(deep=True)
         self._monitors = monitors or [MonitorBounds(index=1, left=0, top=0, width=1920, height=1080)]
 
+        accent = self._config.appearance.accent_color
+        self.setStyleSheet(
+            f"""
+            QDialog {{ background: #0b1220; color: #e2e8f0; }}
+            QLabel, QCheckBox, QRadioButton {{ color: #e2e8f0; }}
+            QTabWidget::pane {{ border: 1px solid #1e293b; border-radius: 10px; background: #0f172a; }}
+            QTabBar::tab {{
+                background: transparent; color: #94a3b8; padding: 8px 14px;
+                border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 2px;
+            }}
+            QTabBar::tab:selected {{ background: #0f172a; color: {accent}; font-weight: 700; }}
+            QTabBar::tab:hover {{ color: #e2e8f0; }}
+            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
+                background: #111a2e; color: #e2e8f0; border: 1px solid #243049;
+                border-radius: 8px; padding: 5px 8px;
+            }}
+            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+                border: 1px solid {accent};
+            }}
+            QComboBox QAbstractItemView {{
+                background: #111a2e; color: #e2e8f0; selection-background-color: {accent};
+                selection-color: #0b1120;
+            }}
+            QPushButton {{
+                background: #1a2540; color: #e2e8f0; border: 1px solid #2a3858;
+                border-radius: 8px; padding: 6px 14px; font-weight: 600;
+            }}
+            QPushButton:hover {{ border: 1px solid {accent}; }}
+            QPushButton:default {{ background: {accent}; color: #0b1120; border: none; }}
+            QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px;
+                border: 1px solid #334155; background: #111a2e; }}
+            QCheckBox::indicator:checked {{ background: {accent}; border: 1px solid {accent}; }}
+            QSlider::groove:horizontal {{ height: 4px; background: #243049; border-radius: 2px; }}
+            QSlider::handle:horizontal {{ background: {accent}; width: 14px; margin: -5px 0;
+                border-radius: 7px; }}
+            """
+        )
+
         layout = QVBoxLayout(self)
         tabs = QTabWidget(self)
         tabs.addTab(self._build_provider_tab(), "Provider & Screen")
@@ -54,6 +92,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._build_voice_tab(), "Voice")
         tabs.addTab(self._build_safety_tab(), "Safety & Privacy")
         tabs.addTab(self._build_appearance_tab(), "Appearance")
+        tabs.addTab(self._build_memory_updates_tab(), "Memory & Updates")
         layout.addWidget(tabs)
 
         buttons = QDialogButtonBox(
@@ -227,6 +266,7 @@ class SettingsDialog(QDialog):
             ("deliberate", "Deliberate (slow cursor — easy to follow & catch mistakes)"),
             ("balanced", "Balanced (default)"),
             ("fast", "Fast (minimal pause between actions)"),
+            ("turbo", "Turbo (instant cursor, clipboard paste, minimal delay)"),
         ):
             self.speed_combo.addItem(label, key)
         idx = self.speed_combo.findData(self._config.action_speed)
@@ -235,7 +275,8 @@ class SettingsDialog(QDialog):
         form.addRow("Action Speed:", self.speed_combo)
 
         self.max_steps_spin = QSpinBox(tab)
-        self.max_steps_spin.setRange(1, 200)
+        self.max_steps_spin.setRange(0, 5000)
+        self.max_steps_spin.setSpecialValueText("Unlimited")
         self.max_steps_spin.setValue(self._config.max_steps_per_task)
         form.addRow("Max Steps / Task:", self.max_steps_spin)
 
@@ -262,6 +303,65 @@ class SettingsDialog(QDialog):
         self.voice_enabled_check = QCheckBox("Enable local offline Whisper voice control", tab)
         self.voice_enabled_check.setChecked(self._config.voice.enabled)
         form.addRow("Voice:", self.voice_enabled_check)
+
+        self.wake_word_check = QCheckBox(
+            "Require wake word ('Hey Stratos') before acting", tab
+        )
+        self.wake_word_check.setChecked(self._config.voice.wake_word_enabled)
+        form.addRow("Wake Word:", self.wake_word_check)
+
+        self.discord_call_check = QCheckBox(
+            "2-way Discord Call Mode (hear call audio & talk back live)", tab
+        )
+        self.discord_call_check.setChecked(self._config.voice.discord_call_mode)
+        form.addRow("Discord Call:", self.discord_call_check)
+
+        from ..tts import NEURAL_VOICE_PRESETS, list_input_devices, list_output_devices
+
+        voice_row = QHBoxLayout()
+        self.tts_voice_combo = QComboBox(tab)
+        for v_id, v_label in NEURAL_VOICE_PRESETS:
+            self.tts_voice_combo.addItem(v_label, v_id)
+        v_idx = self.tts_voice_combo.findData(self._config.voice.tts_voice)
+        if v_idx >= 0:
+            self.tts_voice_combo.setCurrentIndex(v_idx)
+        elif self._config.voice.tts_voice:
+            self.tts_voice_combo.addItem(self._config.voice.tts_voice, self._config.voice.tts_voice)
+            self.tts_voice_combo.setCurrentIndex(self.tts_voice_combo.count() - 1)
+        preview_btn = QPushButton("Preview", tab)
+        preview_btn.setToolTip("Hear a quick sample of the selected speaking voice")
+        preview_btn.clicked.connect(self._preview_voice)
+        voice_row.addWidget(self.tts_voice_combo, stretch=1)
+        voice_row.addWidget(preview_btn)
+        form.addRow("Speaking Voice:", voice_row)
+
+        self.tts_device_combo = QComboBox(tab)
+        self.tts_device_combo.addItem("Auto (VB-Cable / Virtual Mic if installed)", "")
+        for _idx, dev_name in list_output_devices():
+            self.tts_device_combo.addItem(dev_name, dev_name)
+        idx = self.tts_device_combo.findData(self._config.voice.tts_output_device)
+        if idx >= 0:
+            self.tts_device_combo.setCurrentIndex(idx)
+        elif self._config.voice.tts_output_device:
+            self.tts_device_combo.addItem(
+                self._config.voice.tts_output_device, self._config.voice.tts_output_device
+            )
+            self.tts_device_combo.setCurrentIndex(self.tts_device_combo.count() - 1)
+        form.addRow("Discord Voice Output:", self.tts_device_combo)
+
+        self.input_device_combo = QComboBox(tab)
+        self.input_device_combo.addItem("Auto (Default mic, or Stereo Mix / Virtual Cable in Call Mode)", "")
+        for _idx, dev_name in list_input_devices():
+            self.input_device_combo.addItem(dev_name, dev_name)
+        in_idx = self.input_device_combo.findData(self._config.voice.input_device_name)
+        if in_idx >= 0:
+            self.input_device_combo.setCurrentIndex(in_idx)
+        elif self._config.voice.input_device_name:
+            self.input_device_combo.addItem(
+                self._config.voice.input_device_name, self._config.voice.input_device_name
+            )
+            self.input_device_combo.setCurrentIndex(self.input_device_combo.count() - 1)
+        form.addRow("Listen Input Device:", self.input_device_combo)
 
         self.whisper_combo = QComboBox(tab)
         self.whisper_combo.setEditable(True)
@@ -307,11 +407,15 @@ class SettingsDialog(QDialog):
         form.addRow("Review Gate:", self.confirm_risky_check)
 
         self.human_takeover_check = QCheckBox(
-            "Pause automatically when you move your mouse or start typing",
+            "Pause automatically when you start typing",
             tab,
         )
         self.human_takeover_check.setChecked(self._config.safety.pause_on_human_input)
         form.addRow("Human Priority:", self.human_takeover_check)
+
+        self.mouse_pause_check = QCheckBox("Also pause when I move my mouse", tab)
+        self.mouse_pause_check.setChecked(self._config.safety.pause_on_mouse_move)
+        form.addRow("", self.mouse_pause_check)
 
         self.blocked_apps_edit = QTextEdit(tab)
         self.blocked_apps_edit.setPlainText("\n".join(self._config.safety.blocked_apps))
@@ -447,12 +551,18 @@ class SettingsDialog(QDialog):
         cfg.custom_instructions = self.custom_instructions_edit.toPlainText().strip()
 
         cfg.voice.enabled = self.voice_enabled_check.isChecked()
+        cfg.voice.wake_word_enabled = self.wake_word_check.isChecked()
+        cfg.voice.discord_call_mode = self.discord_call_check.isChecked()
+        cfg.voice.tts_voice = str(self.tts_voice_combo.currentData() or "")
+        cfg.voice.tts_output_device = str(self.tts_device_combo.currentData() or "")
+        cfg.voice.input_device_name = str(self.input_device_combo.currentData() or "")
         cfg.voice.whisper_model = self.whisper_combo.currentText().strip() or "base.en"
         cfg.voice.vad_rms_threshold = float(self.vad_spin.value())
         cfg.voice.silence_duration_s = float(self.silence_spin.value())
 
         cfg.safety.confirm_risky_actions = self.confirm_risky_check.isChecked()
         cfg.safety.pause_on_human_input = self.human_takeover_check.isChecked()
+        cfg.safety.pause_on_mouse_move = self.mouse_pause_check.isChecked()
         cfg.safety.blocked_apps = [
             line.strip()
             for line in self.blocked_apps_edit.toPlainText().splitlines()
@@ -465,4 +575,91 @@ class SettingsDialog(QDialog):
         cfg.appearance.overlay_color = self._colors["overlay_color"]
         cfg.appearance.panel_opacity = float(self.opacity_spin.value())
         cfg.appearance.show_screen_border_glow = self.glow_check.isChecked()
+
+        cfg.updates.enabled = self.updates_enabled_check.isChecked()
+        cfg.updates.auto_install = self.updates_auto_install_check.isChecked()
+        cfg.updates.channel = self.updates_channel_combo.currentData() or "releases"
+
+        # Persist edited long-term memory facts directly to disk.
+        from ..memory import LongTermMemory
+
+        mem = LongTermMemory()
+        mem.clear()
+        for line in self.memory_edit.toPlainText().splitlines():
+            if line.strip():
+                mem.add(line.strip())
+
         return cfg
+
+    def _preview_voice(self) -> None:
+        from ..tts import SpeechEngine
+
+        voice_id = str(self.tts_voice_combo.currentData() or "")
+        eng = SpeechEngine(
+            rate=self._config.voice.tts_rate,
+            voice_name=voice_id,
+            pitch=self._config.voice.tts_pitch,
+            output_device="",
+        )
+        eng.speak("Hey there, I'm Stratos — ready when you are.", blocking=False)
+
+    def _build_memory_updates_tab(self) -> QWidget:
+        from .. import __version__
+        from ..memory import LongTermMemory
+
+        tab = QWidget(self)
+        form = QFormLayout(tab)
+
+        self.memory_edit = QTextEdit(tab)
+        self.memory_edit.setPlaceholderText("One remembered fact per line (saved across restarts)...")
+        self.memory_edit.setPlainText("\n".join(LongTermMemory().all_facts()))
+        self.memory_edit.setFixedHeight(130)
+        form.addRow("Long-Term Memory:", self.memory_edit)
+
+        clear_mem_btn = QPushButton("Clear Memory", tab)
+        clear_mem_btn.clicked.connect(lambda: self.memory_edit.clear())
+        form.addRow("", clear_mem_btn)
+
+        self.updates_enabled_check = QCheckBox("Check for STRATOS updates automatically", tab)
+        self.updates_enabled_check.setChecked(self._config.updates.enabled)
+        form.addRow("Auto-Update:", self.updates_enabled_check)
+
+        self.updates_auto_install_check = QCheckBox(
+            "Install updates automatically in the background", tab
+        )
+        self.updates_auto_install_check.setChecked(self._config.updates.auto_install)
+        form.addRow("", self.updates_auto_install_check)
+
+        self.updates_channel_combo = QComboBox(tab)
+        self.updates_channel_combo.addItem("Stable Releases (recommended)", "releases")
+        self.updates_channel_combo.addItem("Main Branch (latest commits)", "main")
+        ch_idx = self.updates_channel_combo.findData(self._config.updates.channel)
+        if ch_idx >= 0:
+            self.updates_channel_combo.setCurrentIndex(ch_idx)
+        form.addRow("Update Channel:", self.updates_channel_combo)
+
+        check_row = QHBoxLayout()
+        check_btn = QPushButton("Check Now", tab)
+        check_btn.clicked.connect(self._check_updates_now)
+        self.update_status_label = QLabel(f"Installed version: v{__version__}", tab)
+        self.update_status_label.setWordWrap(True)
+        check_row.addWidget(check_btn)
+        check_row.addWidget(self.update_status_label, stretch=1)
+        form.addRow("Version:", check_row)
+
+        return tab
+
+    def _check_updates_now(self) -> None:
+        from .. import __version__
+        from ..updater import AutoUpdater
+
+        self.update_status_label.setText("Checking for updates...")
+        cfg_up = self._config.updates.model_copy(
+            update={"channel": self.updates_channel_combo.currentData() or "releases"}
+        )
+        try:
+            with AutoUpdater(cfg_up, __version__) as updater:
+                info = updater.check_for_updates(force=True)
+            self.update_status_label.setText(info.summary_line)
+        except Exception as exc:
+            self.update_status_label.setText(f"Update check failed: {exc}")

@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+import html
 import math
+from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -108,6 +119,8 @@ class SkydivePanel(QWidget):
     approve_requested = Signal()
     deny_requested = Signal()
     reset_memory_requested = Signal()
+    close_requested = Signal()
+    update_install_requested = Signal()
 
     def __init__(self, config: SkydiveConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -140,6 +153,20 @@ class SkydivePanel(QWidget):
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
 
+        logo_path = Path(__file__).resolve().parent.parent / "assets" / "stratos.png"
+        if logo_path.exists():
+            self.logo_label = QLabel(self)
+            self.logo_label.setPixmap(
+                QPixmap(str(logo_path)).scaled(
+                    34,
+                    34,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            self.logo_label.setFixedSize(34, 34)
+            top_row.addWidget(self.logo_label)
+
         self.orb = StatusOrb(accent=self.config.appearance.accent_color, parent=self)
         top_row.addWidget(self.orb)
 
@@ -153,7 +180,7 @@ class SkydivePanel(QWidget):
         status_col.addWidget(self.status_label)
         top_row.addLayout(status_col, stretch=1)
 
-        # Mode buttons: Auto | Act | Guide
+        # Mode buttons: Auto | Act | Guide | Cyco
         self._mode_buttons: dict[AgentMode, QPushButton] = {}
         mode_container = QFrame(self)
         mode_container.setObjectName("modeBox")
@@ -164,12 +191,13 @@ class SkydivePanel(QWidget):
             ("auto", "Auto", "Act on tasks or draw teaching pointers when asked 'show me'"),
             ("act", "Act", "Click, type, and operate apps directly"),
             ("guide", "Guide", "Teach-only: draw pointers, circles, and notes without clicking"),
+            ("cyco", "Cyco", "Full autonomy: auto-accepts every action without asking (double-Esc still stops)"),
         ):
             btn = QPushButton(caption, mode_container)
             btn.setCheckable(True)
             btn.setToolTip(tip)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setObjectName("modeBtn")
+            btn.setObjectName("cycoModeBtn" if mode_key == "cyco" else "modeBtn")
             btn.clicked.connect(lambda _checked, m=mode_key: self._select_mode(m))
             mode_layout.addWidget(btn)
             self._mode_buttons[mode_key] = btn  # type: ignore[index]
@@ -225,6 +253,14 @@ class SkydivePanel(QWidget):
         self.settings_btn.clicked.connect(self.settings_requested.emit)
         top_row.addWidget(self.settings_btn)
 
+        # Close button
+        self.close_btn = QPushButton("✕", self)
+        self.close_btn.setObjectName("closeBtn")
+        self.close_btn.setToolTip("Quit STRATOS")
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.clicked.connect(self.close_requested.emit)
+        top_row.addWidget(self.close_btn)
+
         outer.addLayout(top_row)
 
         # --- Prompt Input Row ---
@@ -246,6 +282,51 @@ class SkydivePanel(QWidget):
         input_row.addWidget(self.send_btn)
 
         outer.addLayout(input_row)
+
+        # --- Quick-Action Macro Chips ---
+        if self.config.quick_macros:
+            macro_row = QHBoxLayout()
+            macro_row.setSpacing(6)
+            for item in self.config.quick_macros[:5]:
+                lbl = str(item.get("label") or "").strip()
+                prm = str(item.get("prompt") or "").strip()
+                if not lbl or not prm:
+                    continue
+                chip = QPushButton(lbl, self)
+                chip.setObjectName("macroChip")
+                chip.setToolTip(prm)
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.clicked.connect(lambda _checked=False, p=prm: self._run_macro(p))
+                macro_row.addWidget(chip)
+            macro_row.addStretch(1)
+            outer.addLayout(macro_row)
+
+        # --- Update Available Banner (hidden until an update is found) ---
+        self.update_frame = QFrame(self)
+        self.update_frame.setObjectName("updateFrame")
+        up_layout = QHBoxLayout(self.update_frame)
+        up_layout.setContentsMargins(10, 7, 10, 7)
+        up_layout.setSpacing(8)
+
+        self.update_label = QLabel("", self.update_frame)
+        self.update_label.setWordWrap(True)
+        self.update_label.setObjectName("updateLabel")
+        up_layout.addWidget(self.update_label, stretch=1)
+
+        self.update_now_btn = QPushButton("Update & Restart", self.update_frame)
+        self.update_now_btn.setObjectName("approveBtn")
+        self.update_now_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_now_btn.clicked.connect(self._on_update_clicked)
+        up_layout.addWidget(self.update_now_btn)
+
+        later_btn = QPushButton("Later", self.update_frame)
+        later_btn.setObjectName("pillBtn")
+        later_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        later_btn.clicked.connect(self._dismiss_update)
+        up_layout.addWidget(later_btn)
+
+        self.update_frame.setVisible(False)
+        outer.addWidget(self.update_frame)
 
         # --- Risky Action Approval Banner (hidden until needed) ---
         self.approval_frame = QFrame(self)
@@ -309,8 +390,9 @@ class SkydivePanel(QWidget):
             f"""
             QLabel#titleLabel {{
                 color: {fg};
-                font-size: 12px;
+                font-size: 13px;
                 font-weight: 700;
+                letter-spacing: 0.5px;
             }}
             QLabel#statusLabel {{
                 color: rgba(203, 213, 225, 0.85);
@@ -320,7 +402,7 @@ class SkydivePanel(QWidget):
                 background: rgba(255, 255, 255, 0.06);
                 border-radius: 9px;
             }}
-            QPushButton#modeBtn {{
+            QPushButton#modeBtn, QPushButton#cycoModeBtn {{
                 background: transparent;
                 color: rgba(226, 232, 240, 0.78);
                 border: none;
@@ -333,6 +415,10 @@ class SkydivePanel(QWidget):
                 background: {accent};
                 color: #0b1120;
             }}
+            QPushButton#cycoModeBtn:checked {{
+                background: #e11d48;
+                color: white;
+            }}
             QPushButton#pillBtn, QPushButton#iconBtn {{
                 background: rgba(255, 255, 255, 0.08);
                 color: {fg};
@@ -344,13 +430,28 @@ class SkydivePanel(QWidget):
             }}
             QPushButton#pillBtn:hover, QPushButton#iconBtn:hover {{
                 background: rgba(255, 255, 255, 0.16);
+                border: 1px solid {accent};
+            }}
+            QPushButton#closeBtn {{
+                background: rgba(255, 255, 255, 0.08);
+                color: rgba(226, 232, 240, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 8px;
+                padding: 5px 9px;
+                font-size: 11px;
+                font-weight: 700;
+            }}
+            QPushButton#closeBtn:hover {{
+                background: #e11d48;
+                color: white;
+                border: 1px solid #f43f5e;
             }}
             QPushButton#primaryBtn {{
                 background: {accent};
                 color: #0b1120;
                 border: none;
-                border-radius: 9px;
-                padding: 7px 14px;
+                border-radius: 12px;
+                padding: 9px 18px;
                 font-size: 12px;
                 font-weight: 700;
             }}
@@ -382,8 +483,8 @@ class SkydivePanel(QWidget):
                 background: rgba(255, 255, 255, 0.07);
                 color: {fg};
                 border: 1px solid rgba(255, 255, 255, 0.14);
-                border-radius: 9px;
-                padding: 7px 11px;
+                border-radius: 12px;
+                padding: 9px 14px;
                 font-size: 13px;
             }}
             QLineEdit#promptInput:focus {{
@@ -393,6 +494,29 @@ class SkydivePanel(QWidget):
                 background: rgba(245, 158, 11, 0.16);
                 border: 1px solid #f59e0b;
                 border-radius: 10px;
+            }}
+            QFrame#updateFrame {{
+                background: rgba(16, 185, 129, 0.14);
+                border: 1px solid #10b981;
+                border-radius: 10px;
+            }}
+            QLabel#updateLabel {{
+                color: #d1fae5;
+                font-size: 12px;
+                font-weight: 600;
+            }}
+            QPushButton#macroChip {{
+                background: rgba(255, 255, 255, 0.05);
+                color: rgba(226, 232, 240, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.10);
+                border-radius: 10px;
+                padding: 3px 9px;
+                font-size: 11px;
+                font-weight: 600;
+            }}
+            QPushButton#macroChip:hover {{
+                background: rgba(255, 255, 255, 0.14);
+                border: 1px solid {accent};
             }}
             QLabel#approvalLabel {{
                 color: #fef3c7;
@@ -423,6 +547,8 @@ class SkydivePanel(QWidget):
     def _select_mode(self, mode: str) -> None:
         self._update_mode_buttons(mode)
         self.mode_changed.emit(mode)
+        if mode == "cyco" and self.approval_frame.isVisible():
+            self._on_approve()
 
     def _update_mode_buttons(self, active_mode: str) -> None:
         for key, btn in self._mode_buttons.items():
@@ -450,6 +576,26 @@ class SkydivePanel(QWidget):
         self.approval_frame.setVisible(False)
         self.adjustSize()
         self.deny_requested.emit()
+
+    def _run_macro(self, prompt: str) -> None:
+        self.append_log(f"Macro: {prompt}")
+        self.instruction_submitted.emit(prompt)
+
+    def _on_update_clicked(self) -> None:
+        self.update_now_btn.setEnabled(False)
+        self.update_now_btn.setText("Updating...")
+        self.update_install_requested.emit()
+
+    def _dismiss_update(self) -> None:
+        self.update_frame.setVisible(False)
+        self.adjustSize()
+
+    def show_update_banner(self, message: str, ready_to_restart: bool = False) -> None:
+        self.update_label.setText(message)
+        self.update_now_btn.setEnabled(True)
+        self.update_now_btn.setText("Restart Now" if ready_to_restart else "Update & Restart")
+        self.update_frame.setVisible(True)
+        self.adjustSize()
 
     def set_agent_state(self, state: str, status_text: str) -> None:
         self._is_running = state not in ("idle", "error")
@@ -500,7 +646,18 @@ class SkydivePanel(QWidget):
         self.adjustSize()
 
     def append_log(self, line: str) -> None:
-        self.log_box.append(line)
+        color = "#cbd5e1"
+        if line.startswith("[Thinking]"):
+            color = "#a78bfa"
+        elif line.startswith("[Update]"):
+            color = "#34d399"
+        elif line.startswith("You:"):
+            color = self._accent_color.name()
+        elif line.startswith("[Step"):
+            color = "#fbbf24"
+        self.log_box.append(f'<span style="color:{color}">{html.escape(line)}</span>')
+        sb = self.log_box.verticalScrollBar()
+        sb.setValue(sb.maximum())
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
@@ -509,11 +666,31 @@ class SkydivePanel(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, 16.0, 16.0)
 
-        bg = QColor(self._bg_color)
-        bg.setAlpha(242)
-        painter.fillPath(path, bg)
+        top = QColor(self._bg_color).lighter(125)
+        bottom = QColor(self._bg_color).darker(130)
+        top.setAlpha(245)
+        bottom.setAlpha(245)
+        grad = QLinearGradient(0, 0, 0, self.height())
+        grad.setColorAt(0.0, top)
+        grad.setColorAt(1.0, bottom)
+        painter.fillPath(path, grad)
 
-        border = QColor(255, 255, 255, 34)
+        # Soft accent glow along the top edge
+        glow = QRadialGradient(self.width() / 2.0, 0.0, self.width() * 0.55)
+        tint = QColor(self._accent_color)
+        tint.setAlpha(46)
+        clear = QColor(self._accent_color)
+        clear.setAlpha(0)
+        glow.setColorAt(0.0, tint)
+        glow.setColorAt(1.0, clear)
+        painter.fillPath(path, glow)
+
+        border = QLinearGradient(0, 0, 0, self.height())
+        edge_hi = QColor(self._accent_color)
+        edge_hi.setAlpha(120)
+        edge_lo = QColor(255, 255, 255, 22)
+        border.setColorAt(0.0, edge_hi)
+        border.setColorAt(1.0, edge_lo)
         painter.setPen(QPen(border, 1.2))
         painter.drawPath(path)
 

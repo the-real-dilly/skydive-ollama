@@ -65,10 +65,27 @@ def evaluate_action_safety(
             reason=f"Blocked '{action.type}' because Skydive is in Guide (Teach-only) mode.",
         )
 
+    # Cyco mode: auto-accept everything without confirmation prompts.
+    if mode == "cyco":
+        return SafetyVerdict(allowed=True, requires_confirmation=False)
+
     if not safety.confirm_risky_actions:
         return SafetyVerdict(allowed=True, requires_confirmation=False)
 
-    # Layer 1: Model self-flagged risky action.
+    # Layer 1: Model self-flagged risky action or direct shell/file writes.
+    if action.type == "run_command":
+        return SafetyVerdict(
+            allowed=True,
+            requires_confirmation=True,
+            reason=f"Direct shell command: {(action.text or '')[:80]}",
+        )
+    if action.type == "write_file":
+        return SafetyVerdict(
+            allowed=True,
+            requires_confirmation=True,
+            reason=f"Write file: {(action.path or '')[:80]}",
+        )
+
     if decision.risk_level == "risky":
         reason = decision.risk_reason or f"Model flagged '{action.short_description()}' as risky."
         return SafetyVerdict(allowed=True, requires_confirmation=True, reason=reason)
@@ -253,7 +270,11 @@ class GlobalInputMonitor:
 
         def on_mouse_move(x: int, y: int) -> None:
             try:
-                if self.safety.pause_on_human_input and self.tracker.check_mouse_move(x, y):
+                if (
+                    self.safety.pause_on_human_input
+                    and self.safety.pause_on_mouse_move
+                    and self.tracker.check_mouse_move(x, y)
+                ):
                     self.on_human_takeover("mouse movement")
             except Exception:
                 pass

@@ -38,19 +38,19 @@ class FakeDesktopBackend:
     def move_to(self, x: int, y: int, duration: float) -> None:
         self.events.append(("move_to", (x, y)))
 
-    def click(self, x: int, y: int, button: str, clicks: int) -> None:
+    def click(self, x: int, y: int, button: str, clicks: int, interval: float = 0.045) -> None:
         self.events.append(("click", (x, y, button, clicks)))
 
     def drag_to(self, x: int, y: int, to_x: int, to_y: int, duration: float, button: str) -> None:
         self.events.append(("drag_to", (x, y, to_x, to_y)))
 
-    def type_text(self, text: str, interval: float, press_enter: bool) -> None:
+    def type_text(self, text: str, interval: float, press_enter: bool, use_paste: bool = False) -> None:
         self.events.append(("type_text", (text, press_enter)))
 
     def press_keys(self, keys: list[str]) -> None:
         self.events.append(("press_keys", tuple(keys)))
 
-    def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
+    def scroll(self, x: int, y: int, dx: int, dy: int, move_duration: float = 0.04) -> None:
         self.events.append(("scroll", (x, y, dx, dy)))
 
 

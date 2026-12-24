@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from . import __version__
 from .agent import AgentCallbacks, SkydiveAgent
 from .capture import ScreenCapturer
 from .config import SkydiveConfig
@@ -42,9 +43,15 @@ class _UiBridge(QObject):
     human_takeover = Signal(str)
     toggle_panel = Signal()
     toggle_mic = Signal()
+    update_available = Signal(str, bool)
 
 
 def _make_tray_icon(accent_hex: str = "#38bdf8") -> QIcon:
+    from pathlib import Path
+
+    logo = Path(__file__).parent / "assets" / "stratos.png"
+    if logo.exists():
+        return QIcon(str(logo))
     pix = QPixmap(64, 64)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
@@ -72,9 +79,32 @@ class SkydiveApplication:
         self.tracker = HumanInputTracker(
             tolerance_px=config.safety.human_mouse_tolerance_px
         )
+
+        # Voice listener & TTS speech synthesizer (mutually echo-suppressed)
+        self.voice = LocalVoiceListener(
+            config=config.voice,
+            on_transcript=lambda txt: self.bridge.voice_transcript.emit(txt),
+            on_stop_phrase=lambda: self.bridge.emergency_stop.emit(),
+            on_audio_level=lambda lvl: self.bridge.voice_level.emit(lvl),
+            on_status=lambda msg: self.bridge.voice_status.emit(msg),
+        )
+        from .memory import LongTermMemory
+        from .tts import SpeechEngine
+
+        self.memory = LongTermMemory()
+        self.speech = SpeechEngine(
+            rate=config.voice.tts_rate,
+            voice_name=config.voice.tts_voice,
+            pitch=config.voice.tts_pitch,
+            output_device=config.voice.tts_output_device,
+            on_speaking_changed=self.voice.set_suppressed,
+        )
+
         self.executor = DesktopExecutor(
             tracker=self.tracker,
             on_cursor_preview=lambda nx, ny, label: self.bridge.cursor_target.emit(nx, ny, label),
+            speech=self.speech,
+            memory=self.memory,
         )
         self.agent = SkydiveAgent(
             config=config,
@@ -106,15 +136,6 @@ class SkydiveApplication:
         )
         self.panel = SkydivePanel(config=config)
         self._position_panel_top_center()
-
-        # Voice listener
-        self.voice = LocalVoiceListener(
-            config=config.voice,
-            on_transcript=lambda txt: self.bridge.voice_transcript.emit(txt),
-            on_stop_phrase=lambda: self.bridge.emergency_stop.emit(),
-            on_audio_level=lambda lvl: self.bridge.voice_level.emit(lvl),
-            on_status=lambda msg: self.bridge.voice_status.emit(msg),
-        )
 
         # Global input monitor (double-Esc stop, Ctrl+Space panel toggle, human takeover)
         self.input_monitor = GlobalInputMonitor(
@@ -197,7 +218,12 @@ class SkydiveApplication:
         self.panel.approve_requested.connect(self.agent.approve_pending_action)
         self.panel.deny_requested.connect(self.agent.deny_pending_action)
         self.panel.reset_memory_requested.connect(self.agent.reset_memory)
+        self.panel.close_requested.connect(QApplication.quit)
+        self.panel.update_install_requested.connect(self._install_pending_update)
+        self.bridge.update_available.connect(self.panel.show_update_banner)
         self.overlay.annotations_changed.connect(self.panel.set_annotation_count)
+        self._pending_update_info = None
+        self._update_installed = False
 
     def start(self) -> None:
         self._setup_tray()
@@ -221,6 +247,19 @@ class SkydiveApplication:
         if self._enable_global_hooks:
             self.input_monitor.start()
 
+        import threading
+
+        threading.Thread(target=self.speech.warmup, daemon=True, name="stratos-tts-warmup").start()
+
+        warm = getattr(self.provider, "warmup", None)
+        if warm is not None:
+            threading.Thread(
+                target=lambda: warm(self.config.model), daemon=True, name="stratos-warmup"
+            ).start()
+
+        if self.config.updates.enabled and self.config.updates.check_on_startup:
+            self._check_updates_async()
+
         voice_ok, voice_msg = self.voice.start()
         self.panel.append_log(f"[Voice] {voice_msg}")
         self.panel.set_mic_state(
@@ -229,7 +268,86 @@ class SkydiveApplication:
             detail=voice_msg,
         )
 
+    def _check_updates_async(self, force: bool = False) -> None:
+        """Check for updates in the background; auto-install if configured."""
+        import threading
+        import time
+
+        from .updater import AutoUpdater
+
+        cfg = self.config
+
+        def work() -> None:
+            try:
+                with AutoUpdater(cfg.updates, __version__) as updater:
+                    if not force and not updater.should_check():
+                        return
+                    info = updater.check_for_updates(force=force)
+                    cfg.updates.last_checked_at = time.time()
+                    msg = info.summary_line
+                    if info.available and cfg.updates.auto_install:
+                        res = updater.install_update(info)
+                        msg = res.message + (" Restart STRATOS to apply." if res.success else "")
+                        if res.success:
+                            self._pending_update_info = info
+                            self._update_installed = True
+                            if info.commit_sha and info.tag_name == "main":
+                                cfg.updates.installed_commit = info.commit_sha
+                            self.bridge.update_available.emit(
+                                f"Updated to v{info.latest_version} — click Restart Now to apply.",
+                                True,
+                            )
+                    elif info.available:
+                        self._pending_update_info = info
+                        self._update_installed = False
+                        self.bridge.update_available.emit(info.summary_line, False)
+                        msg += " Click Update & Restart or run `stratos --update`."
+                    cfg.save()
+            except Exception as exc:  # noqa: BLE001
+                msg = f"Update check failed: {exc}"
+            self.bridge.log_added.emit(f"[Update] {msg}")
+
+        threading.Thread(target=work, daemon=True, name="stratos-update").start()
+
+    def _install_pending_update(self) -> None:
+        """Install the pending update (if not already installed) and restart STRATOS."""
+        import threading
+
+        from .updater import AutoUpdater, restart_application
+
+        if self._update_installed:
+            self.shutdown()
+            restart_application()
+            return
+        info = self._pending_update_info
+        if info is None:
+            return
+        cfg = self.config
+
+        def work() -> None:
+            try:
+                with AutoUpdater(cfg.updates, __version__) as updater:
+                    res = updater.install_update(info)
+                if res.success:
+                    if info.commit_sha and info.tag_name == "main":
+                        cfg.updates.installed_commit = info.commit_sha
+                    cfg.save()
+                    self._update_installed = True
+                    self.bridge.log_added.emit(f"[Update] {res.message}")
+                    self.bridge.update_available.emit(
+                        f"Installed v{info.latest_version} — click Restart Now to relaunch.",
+                        True,
+                    )
+                else:
+                    self.bridge.log_added.emit(f"[Update] {res.message}")
+                    self.bridge.update_available.emit(f"Update failed: {res.message}", False)
+            except Exception as exc:  # noqa: BLE001
+                self.bridge.log_added.emit(f"[Update] Install failed: {exc}")
+
+        threading.Thread(target=work, daemon=True, name="stratos-update-install").start()
+
     def shutdown(self) -> None:
+        self.speech.stop()
         self.agent.stop("Shutting down")
         self.voice.stop()
         self.input_monitor.stop()
@@ -263,6 +381,10 @@ class SkydiveApplication:
         settings_action.triggered.connect(self._open_settings)
         menu.addAction(settings_action)
 
+        update_action = QAction("Check for Updates...", menu)
+        update_action.triggered.connect(lambda: self._check_updates_async(force=True))
+        menu.addAction(update_action)
+
         menu.addSeparator()
         quit_action = QAction("Quit STRATOS", menu)
         quit_action.triggered.connect(QApplication.quit)
@@ -292,11 +414,19 @@ class SkydiveApplication:
         self.agent.submit_instruction(text)
 
     def _on_voice_transcript(self, text: str) -> None:
+        if self.config.voice.discord_call_mode:
+            self.panel.append_log(f"[Discord Call]: {text}")
+            self.panel.show_reply(f'Call audio: "{text}"')
+            self.agent.submit_instruction(
+                f"[Discord Voice Call — reply directly out loud using speak]: {text}"
+            )
+            return
         self.panel.append_log(f"You (voice): {text}")
         self.panel.show_reply(f'Heard: "{text}"')
         self.agent.submit_instruction(text)
 
     def _on_emergency_stop(self) -> None:
+        self.speech.stop()
         self.agent.stop("Stopped")
         self.panel.show_reply("Stopped. Press Ctrl+Space or type/speak when ready.")
 
@@ -314,10 +444,12 @@ class SkydiveApplication:
             self.agent.pause("Paused by user")
 
     def _on_mode_changed(self, mode: str) -> None:
-        if mode in ("auto", "act", "guide"):
+        if mode in ("auto", "act", "guide", "cyco"):
             self.config.mode = mode  # type: ignore[assignment]
             self.config.save()
             self.panel.append_log(f"Switched mode to {mode.upper()}.")
+            if mode == "cyco":
+                self.agent.approve_pending_action()
 
     def _toggle_mic(self) -> None:
         if not self.voice.is_available:
@@ -356,12 +488,17 @@ class SkydiveApplication:
             or new_cfg.voice.whisper_model != self.config.voice.whisper_model
             or new_cfg.voice.vad_rms_threshold != self.config.voice.vad_rms_threshold
             or new_cfg.voice.silence_duration_s != self.config.voice.silence_duration_s
+            or new_cfg.voice.discord_call_mode != self.config.voice.discord_call_mode
+            or new_cfg.voice.input_device_name != self.config.voice.input_device_name
         )
 
         self.config = new_cfg
         self.config.save()
         self.agent.config = new_cfg
         self.input_monitor.safety = new_cfg.safety
+        self.speech.output_device = new_cfg.voice.tts_output_device
+        self.speech.voice_name = new_cfg.voice.tts_voice
+        self.speech.pitch = new_cfg.voice.tts_pitch
 
         if provider_changed:
             self.agent.stop("Switching provider")
@@ -399,7 +536,15 @@ class SkydiveApplication:
 
 
 def run_desktop_app(config: SkydiveConfig) -> int:
+    if sys.platform == "win32":
+        try:  # Own taskbar identity so Windows shows the STRATOS icon, not python's
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DillyAI.STRATOS")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
+    app.setWindowIcon(_make_tray_icon())
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Dilly AI 2.0 — STRATOS")
 

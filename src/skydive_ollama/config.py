@@ -10,8 +10,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-ActionSpeed = Literal["deliberate", "balanced", "fast"]
-AgentMode = Literal["auto", "act", "guide"]
+ActionSpeed = Literal["deliberate", "balanced", "fast", "turbo"]
+AgentMode = Literal["auto", "act", "guide", "cyco"]
+UpdateChannel = Literal["releases", "main"]
 ProviderType = Literal[
     "ollama",
     "openai",
@@ -69,7 +70,7 @@ CLI_PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
         "label": "Google Gemini CLI",
         "binary": "gemini",
         "transport": "acp",
-        "model_hint": "gemini-2.5-pro / gemini-2.5-flash / default",
+        "model_hint": "default / gemini-3.5-flash-lite / gemini-3-pro",
         "auth_hint": "Sign in once with `gemini` (Google Account or GEMINI_API_KEY).",
     },
     "anthropic": {
@@ -96,26 +97,47 @@ class SpeedProfile(BaseModel):
     pre_click_pause_s: float
     typing_interval_s: float
     post_action_settle_s: float
+    click_interval_s: float = 0.045
+    scroll_move_duration_s: float = 0.04
+    use_clipboard_paste: bool = False
 
 
 SPEED_PROFILES: dict[ActionSpeed, SpeedProfile] = {
     "deliberate": SpeedProfile(
-        move_duration_s=0.55,
-        pre_click_pause_s=0.35,
-        typing_interval_s=0.045,
-        post_action_settle_s=0.75,
+        move_duration_s=0.45,
+        pre_click_pause_s=0.25,
+        typing_interval_s=0.035,
+        post_action_settle_s=0.60,
+        click_interval_s=0.07,
+        scroll_move_duration_s=0.10,
+        use_clipboard_paste=False,
     ),
     "balanced": SpeedProfile(
-        move_duration_s=0.25,
-        pre_click_pause_s=0.14,
-        typing_interval_s=0.018,
-        post_action_settle_s=0.40,
+        move_duration_s=0.16,
+        pre_click_pause_s=0.06,
+        typing_interval_s=0.010,
+        post_action_settle_s=0.25,
+        click_interval_s=0.045,
+        scroll_move_duration_s=0.04,
+        use_clipboard_paste=False,
     ),
     "fast": SpeedProfile(
-        move_duration_s=0.08,
-        pre_click_pause_s=0.04,
-        typing_interval_s=0.005,
-        post_action_settle_s=0.20,
+        move_duration_s=0.04,
+        pre_click_pause_s=0.015,
+        typing_interval_s=0.002,
+        post_action_settle_s=0.12,
+        click_interval_s=0.03,
+        scroll_move_duration_s=0.01,
+        use_clipboard_paste=True,
+    ),
+    "turbo": SpeedProfile(
+        move_duration_s=0.0,
+        pre_click_pause_s=0.0,
+        typing_interval_s=0.0,
+        post_action_settle_s=0.06,
+        click_interval_s=0.02,
+        scroll_move_duration_s=0.0,
+        use_clipboard_paste=True,
     ),
 }
 
@@ -125,14 +147,23 @@ class VoiceConfig(BaseModel):
 
     enabled: bool = True
     start_muted: bool = False
+    wake_word_enabled: bool = False
+    wake_words: list[str] = Field(default_factory=lambda: ["hey stratos", "ok stratos", "stratos"])
+    discord_call_mode: bool = False
+    tts_output_device: str = ""
+    tts_rate: int = Field(default=2, ge=-5, le=5)
+    tts_voice: str = "en-US-AvaMultilingualNeural"
+    tts_pitch: str = "-3Hz"
+    preload_model: bool = True
     whisper_model: str = "base.en"
     device: str = "auto"
     compute_type: str = "int8"
     input_device: int | None = None
+    input_device_name: str = ""
     sample_rate: int = 16000
     vad_rms_threshold: float = 0.018
-    silence_duration_s: float = 1.05
-    min_speech_duration_s: float = 0.35
+    silence_duration_s: float = 0.50
+    min_speech_duration_s: float = 0.25
     stop_phrases: list[str] = Field(
         default_factory=lambda: ["stop", "stop stratos", "stop skydive", "cancel", "abort", "halt"]
     )
@@ -154,6 +185,7 @@ class SafetyConfig(BaseModel):
 
     confirm_risky_actions: bool = True
     pause_on_human_input: bool = True
+    pause_on_mouse_move: bool = False  # moving your mouse no longer interrupts the agent
     human_mouse_tolerance_px: int = 48
     double_esc_window_s: float = 1.0
     blocked_apps: list[str] = Field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))
@@ -170,6 +202,22 @@ class SafetyConfig(BaseModel):
             "delete from",
         ]
     )
+
+
+class UpdateConfig(BaseModel):
+    """Automatic update checking and installation settings."""
+
+    enabled: bool = True
+    auto_install: bool = False
+    check_on_startup: bool = True
+    check_interval_hours: float = Field(default=6.0, ge=0.5, le=168.0)
+    channel: UpdateChannel = "releases"
+    include_prereleases: bool = False
+    repo: str = "the-real-dilly/skydive-ollama"
+    manifest_url: str = ""
+    skipped_version: str = ""
+    last_checked_at: float = 0.0
+    installed_commit: str = ""
 
 
 class DevinFedConfig(BaseModel):
@@ -209,6 +257,9 @@ class SkydiveConfig(BaseModel):
     provider: ProviderType = "ollama"
     ollama_url: str = "http://localhost:11434"
     model: str = "qwen3-vl:8b"
+    ollama_keep_alive: str = "15m"
+    ollama_num_predict: int = Field(default=1024, ge=128, le=4096)
+    ollama_num_ctx: int = Field(default=8192, ge=2048, le=65536)
     devin: DevinFedConfig = Field(default_factory=DevinFedConfig)
     cli: CodingCliConfig = Field(default_factory=CodingCliConfig)
     request_timeout_s: float = 90.0
@@ -216,16 +267,27 @@ class SkydiveConfig(BaseModel):
     action_speed: ActionSpeed = "balanced"
     monitor_index: int = 1
     capture_max_width: int = Field(default=1280, ge=640, le=3840)
+    jpeg_quality: int = Field(default=78, ge=40, le=95)
     show_coordinate_grid: bool = True
-    max_steps_per_task: int = Field(default=25, ge=1, le=200)
-    keep_recent_images: int = Field(default=2, ge=1, le=6)
+    max_steps_per_task: int = Field(default=0, ge=0, le=5000)  # 0 = unlimited
+    max_actions_per_turn: int = Field(default=5, ge=1, le=10)
+    keep_recent_images: int = Field(default=1, ge=1, le=6)
+    provider_max_retries: int = Field(default=2, ge=0, le=5)
     temperature: float = Field(default=0.1, ge=0.0, le=1.5)
     custom_instructions: str = ""
+    quick_macros: list[dict[str, str]] = Field(
+        default_factory=lambda: [
+            {"label": "Watch & Reply", "prompt": "Watch this chat screen and reply automatically whenever a new message arrives."},
+            {"label": "Video Call", "prompt": "Start a video call and greet them on voice."},
+            {"label": "Summarize", "prompt": "Summarize what is currently on my screen in 3 concise bullet points."},
+        ]
+    )
     toggle_hotkey: str = "ctrl+space"
     mic_hotkey: str = "cmd+d" if platform.system() == "Darwin" else "ctrl+d"
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     appearance: AppearanceConfig = Field(default_factory=AppearanceConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    updates: UpdateConfig = Field(default_factory=UpdateConfig)
 
     def active_model_name(self) -> str:
         if self.provider == "ollama":

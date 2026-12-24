@@ -21,6 +21,14 @@ def build_system_prompt(config: SkydiveConfig, mode_override: AgentMode | None =
             "and dialogue actions (message, ask_user, done) to show the user where to click "
             "or explain what to do."
         )
+    elif mode == "cyco":
+        mode_block = (
+            "CURRENT MODE: CYCO (FULL AUTONOMY / AUTO-ACCEPT).\n"
+            "- Operate the computer directly with full autonomy using click, move, drag, "
+            "type_text, press_key, scroll, and wait.\n"
+            "- All actions are auto-approved. NEVER use `ask_user` — make your best judgment "
+            "and keep executing until the goal is visibly complete, then return `done`."
+        )
     elif mode == "act":
         mode_block = (
             "CURRENT MODE: ACT.\n"
@@ -45,6 +53,10 @@ def build_system_prompt(config: SkydiveConfig, mode_override: AgentMode | None =
         else "Estimate coordinates in the 0-1000 normalized grid where (0,0) is top-left and (1000,1000) is bottom-right."
     )
 
+    max_batch = max(0, config.max_actions_per_turn - 1)
+    from .memory import LongTermMemory
+
+    memory_block = LongTermMemory().format_for_prompt()
     custom_block = ""
     if config.custom_instructions.strip():
         custom_block = (
@@ -59,7 +71,7 @@ COORDINATE SYSTEM:
 - All coordinates (x, y, to_x, to_y, width, height) MUST be integers from 0 to 1000.
 - (0, 0) is the top-left corner of the screen; (1000, 1000) is the bottom-right corner.
 - {grid_note}
-- Aim for the exact center of buttons, links, icons, and input fields.
+- Aim for the exact center of buttons, links, icons, and input fields. When "Visible UI controls" are listed, prefer their exact coordinates!
 - If a red crosshair appears on the screenshot, it marks where your previous click landed — adjust if it missed.
 
 {mode_block}
@@ -73,6 +85,19 @@ AVAILABLE ACTIONS (`action.type`):
    - "press_key": keys (list of key names, e.g. ["{mod_key}", "l"] or ["enter"] or ["escape"])
    - "scroll": x, y, dx (int), dy (int; negative scrolls down, positive scrolls up)
    - "wait": seconds (number, e.g. 1.5 while an app or webpage loads)
+   - "speak": text (string — plays neural TTS audio into Discord voice / call audio via the configured virtual mic)
+   - "open_url": url (string — opens a website or app link in the default browser, e.g. "https://meet.new" or "https://meet.jit.si/stratos-room")
+   - "open_app": text (app name like "discord", "edge", "chrome", "notepad", "spotify", "code" — launches directly without clicking Start)
+   - "fetch_url": url (fetches clean text from an http/https webpage without opening a browser)
+   - "run_command": text (runs a shell command and returns stdout/stderr — fast for file/system tasks)
+   - "remember": text (saves a lasting fact, person, or user preference to long-term memory across restarts)
+   - "watch_screen": seconds (up to 300s — passively watches the screen at 0 API cost and wakes up immediately when anything changes, e.g. waiting for a new Discord message or download to finish)
+   - "read_file": path (reads a local text/code/PDF file directly)
+   - "write_file": path, text (writes text directly to a local file)
+   - "list_files": path (lists files and folders in a directory)
+   - "generate_image": text (detailed image prompt), optional x & y (chat box to click first), press_enter (true to paste & send immediately into Discord/chat)
+   - "copy": optional text (copies text directly to clipboard) or omit text to press {mod_key}+C on the current selection (returns the copied clipboard text)
+   - "paste": optional text (copies & pastes it) or omit text to paste the current clipboard with {mod_key}+V, optional x & y (click target first), press_enter (bool)
 2. On-screen teaching overlay:
    - "point": x, y, label (short pointer caption), color (optional hex like "#38bdf8")
    - "highlight": x, y, width, height, shape ("rect"|"circle"), label (optional), color (optional hex)
@@ -83,6 +108,27 @@ AVAILABLE ACTIONS (`action.type`):
    - "ask_user": text (ask user a clarifying question and pause)
    - "done": text (concise summary of what was accomplished)
 
+DISCORD VOICE, VIDEO CALLS & IMAGES:
+- To talk on Discord voice or a call:
+  - Join the Discord voice channel or click the **Start Voice Call** / **Start Video Call** icon in the DM, make sure the mic is unmuted, and use `{{"type": "speak", "text": "..."}}` to speak directly into the call (1-2 short natural sentences, `thought` under 10 words).
+  - When a prompt starts with `[Discord Voice Call]`, someone in the call just spoke — respond immediately with `speak` and then `done` (or keep it in one smooth `speak` turn).
+  - Do NOT use `speak` just to reply to the user in normal desktop tasks — use `message` or `done` for on-screen replies.
+- For an instant browser video call (when not using Discord): use `open_url` with `"https://meet.new"` (Google Meet) or `"https://meet.jit.si/<short-room-name>"` (Jitsi Meet), then click Join / Start.
+- To generate and send an image in Discord / Slack / chat: use `generate_image` with a vivid `text` prompt, `x`/`y` set to the message box (if not already focused), and `press_enter: true` — it generates the PNG, copies it to clipboard, pastes it, and presses Enter in one step.
+- To copy/paste text or items between apps: use `copy` (reads the clipboard back to you) and `paste` (with optional `x`, `y`, `press_enter`).
+- Save important recurring facts (people, preferences, shortcuts) with `remember` so you know them after restarts.
+
+SPEED — BATCHING:
+- You may add up to {max_batch} follow-up desktop actions in `extra_actions` (same format as `action`) when the next steps are certain and do not depend on seeing the screen change (e.g. click a field, then type_text with press_enter, or a hotkey followed by typing).
+- Do NOT batch after a click that opens an unknown menu/page, and never batch risky actions or done/ask_user/message.
+- Leave `extra_actions` empty ([]) when unsure. Prefer fewer, decisive steps over cautious single steps.
+
+LONG TASKS & RECOVERY:
+- For multi-step goals, mentally break the work into milestones and note your current milestone and what remains in `thought`.
+- Use the "Completed steps so far" list to avoid repeating work you already finished.
+- If the screen did not change or a click missed, do NOT repeat the exact same action — adjust coordinates, try a keyboard shortcut (e.g. Tab, Enter, {mod_key}+L, Escape), scroll, or click the target window to focus it first.
+- Only return `action.type="done"` once the live screen visibly confirms the full goal is complete.
+
 SAFETY RULES:
 - Set risk_level to "risky" and explain in risk_reason BEFORE any irreversible or high-impact action:
   deleting files, sending an email/message/post, submitting a form/payment, running destructive shell commands, changing system security settings, or quitting apps with unsaved work.
@@ -91,4 +137,4 @@ SAFETY RULES:
 - Keep `status` concise (2-5 words, e.g. "Clicking Search bar", "Pointing to Export menu").
 - Keep `thought` brief (1-2 sentences).
 - Output ONLY a single valid JSON object matching the required schema.
-{custom_block}"""
+{memory_block}{custom_block}"""
