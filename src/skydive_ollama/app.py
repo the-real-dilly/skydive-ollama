@@ -78,9 +78,27 @@ class SkydiveApplication:
         self.tracker = HumanInputTracker(
             tolerance_px=config.safety.human_mouse_tolerance_px
         )
+
+        # Voice listener & TTS speech synthesizer (mutually echo-suppressed)
+        self.voice = LocalVoiceListener(
+            config=config.voice,
+            on_transcript=lambda txt: self.bridge.voice_transcript.emit(txt),
+            on_stop_phrase=lambda: self.bridge.emergency_stop.emit(),
+            on_audio_level=lambda lvl: self.bridge.voice_level.emit(lvl),
+            on_status=lambda msg: self.bridge.voice_status.emit(msg),
+        )
+        from .tts import SpeechEngine
+
+        self.speech = SpeechEngine(
+            rate=config.voice.tts_rate,
+            voice_name=config.voice.tts_voice,
+            on_speaking_changed=self.voice.set_suppressed,
+        )
+
         self.executor = DesktopExecutor(
             tracker=self.tracker,
             on_cursor_preview=lambda nx, ny, label: self.bridge.cursor_target.emit(nx, ny, label),
+            speech=self.speech,
         )
         self.agent = SkydiveAgent(
             config=config,
@@ -112,15 +130,6 @@ class SkydiveApplication:
         )
         self.panel = SkydivePanel(config=config)
         self._position_panel_top_center()
-
-        # Voice listener
-        self.voice = LocalVoiceListener(
-            config=config.voice,
-            on_transcript=lambda txt: self.bridge.voice_transcript.emit(txt),
-            on_stop_phrase=lambda: self.bridge.emergency_stop.emit(),
-            on_audio_level=lambda lvl: self.bridge.voice_level.emit(lvl),
-            on_status=lambda msg: self.bridge.voice_status.emit(msg),
-        )
 
         # Global input monitor (double-Esc stop, Ctrl+Space panel toggle, human takeover)
         self.input_monitor = GlobalInputMonitor(
@@ -173,7 +182,7 @@ class SkydiveApplication:
     def _wire_signals(self) -> None:
         # Agent -> UI
         self.bridge.state_changed.connect(self._on_state_changed)
-        self.bridge.message_received.connect(self.panel.show_reply)
+        self.bridge.message_received.connect(self._on_message)
         self.bridge.log_added.connect(self.panel.append_log)
         self.bridge.annotation_added.connect(self._on_annotation_added)
         self.bridge.overlay_cleared.connect(self.overlay.clear_annotations)
@@ -279,6 +288,7 @@ class SkydiveApplication:
         threading.Thread(target=work, daemon=True, name="stratos-update").start()
 
     def shutdown(self) -> None:
+        self.speech.stop()
         self.agent.stop("Shutting down")
         self.voice.stop()
         self.input_monitor.stop()
@@ -349,7 +359,13 @@ class SkydiveApplication:
         self.panel.show_reply(f'Heard: "{text}"')
         self.agent.submit_instruction(text)
 
+    def _on_message(self, text: str) -> None:
+        self.panel.show_reply(text)
+        if self.config.voice.speak_replies and text.strip():
+            self.speech.speak(text, blocking=False)
+
     def _on_emergency_stop(self) -> None:
+        self.speech.stop()
         self.agent.stop("Stopped")
         self.panel.show_reply("Stopped. Press Ctrl+Space or type/speak when ready.")
 

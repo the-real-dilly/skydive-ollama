@@ -6,7 +6,7 @@ import logging
 import platform
 import time
 from collections.abc import Callable
-from typing import Protocol
+from typing import Any, Protocol
 
 from .config import SpeedProfile
 from .models import ActionSpec, MonitorBounds
@@ -153,10 +153,12 @@ class DesktopExecutor:
         backend: DesktopBackend | None = None,
         tracker: HumanInputTracker | None = None,
         on_cursor_preview: Callable[[int, int, str], None] | None = None,
+        speech: Any = None,
     ) -> None:
         self._backend = backend
         self.tracker = tracker
         self.on_cursor_preview = on_cursor_preview
+        self.speech = speech
 
     @property
     def backend(self) -> DesktopBackend:
@@ -263,5 +265,43 @@ class DesktopExecutor:
                     return "Wait cancelled.", None
                 time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
             return f"Waited {action.seconds:.1f}s.", None
+
+        if t == "speak":
+            text = (action.text or "").strip()
+            if not text:
+                return "Nothing to speak.", None
+            if self.speech is None:
+                from .tts import SpeechEngine
+
+                self.speech = SpeechEngine()
+            ok = self.speech.speak(text, blocking=True)
+            if ok:
+                return f'Spoke aloud: "{text[:80]}".', None
+            return "TTS backend not available on this system.", None
+
+        if t == "open_url":
+            import webbrowser
+            from urllib.parse import urlparse
+
+            raw_url = (action.url or action.text or "").strip()
+            if not raw_url:
+                return "No URL provided for open_url.", None
+            if "://" not in raw_url:
+                raw_url = f"https://{raw_url}"
+            scheme = urlparse(raw_url).scheme.lower()
+            allowed_schemes = {
+                "http",
+                "https",
+                "discord",
+                "zoommtg",
+                "msteams",
+                "facetime",
+                "facetime-audio",
+                "mailto",
+            }
+            if scheme not in allowed_schemes:
+                return f"Blocked unsupported URL scheme '{scheme}'.", None
+            webbrowser.open(raw_url)
+            return f"Opened {raw_url}.", None
 
         return f"No-op for action type '{t}'.", None

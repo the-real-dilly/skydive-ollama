@@ -303,6 +303,10 @@ class SettingsDialog(QDialog):
         self.voice_enabled_check.setChecked(self._config.voice.enabled)
         form.addRow("Voice:", self.voice_enabled_check)
 
+        self.speak_replies_check = QCheckBox("Speak replies aloud (built-in TTS)", tab)
+        self.speak_replies_check.setChecked(self._config.voice.speak_replies)
+        form.addRow("Talk Aloud:", self.speak_replies_check)
+
         self.whisper_combo = QComboBox(tab)
         self.whisper_combo.setEditable(True)
         for model in ("tiny.en", "base.en", "small.en", "medium.en", "large-v3-turbo"):
@@ -491,6 +495,7 @@ class SettingsDialog(QDialog):
         cfg.custom_instructions = self.custom_instructions_edit.toPlainText().strip()
 
         cfg.voice.enabled = self.voice_enabled_check.isChecked()
+        cfg.voice.speak_replies = self.speak_replies_check.isChecked()
         cfg.voice.whisper_model = self.whisper_combo.currentText().strip() or "base.en"
         cfg.voice.vad_rms_threshold = float(self.vad_spin.value())
         cfg.voice.silence_duration_s = float(self.silence_spin.value())

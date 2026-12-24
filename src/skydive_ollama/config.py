@@ -147,6 +147,9 @@ class VoiceConfig(BaseModel):
 
     enabled: bool = True
     start_muted: bool = False
+    speak_replies: bool = True
+    tts_rate: int = Field(default=1, ge=-5, le=5)
+    tts_voice: str = ""
     preload_model: bool = True
     whisper_model: str = "base.en"
     device: str = "auto"

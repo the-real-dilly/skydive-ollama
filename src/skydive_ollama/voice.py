@@ -128,6 +128,7 @@ class LocalVoiceListener:
         self.on_status = on_status or (lambda _msg: None)
 
         self._muted = config.start_muted or not config.enabled
+        self._suppressed = False
         self._stop_event = threading.Event()
         self._audio_queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=64)
         self._worker: threading.Thread | None = None
@@ -146,6 +147,12 @@ class LocalVoiceListener:
     def set_muted(self, muted: bool) -> None:
         self._muted = muted
         if muted:
+            self.on_audio_level(0.0)
+
+    def set_suppressed(self, suppressed: bool) -> None:
+        """Temporarily suppress mic pickup while STRATOS is speaking aloud."""
+        self._suppressed = suppressed
+        if suppressed:
             self.on_audio_level(0.0)
 
     def toggle_mute(self) -> bool:
@@ -170,7 +177,7 @@ class LocalVoiceListener:
             def audio_callback(indata, _frames, _time_info, status) -> None:
                 if status:
                     logger.debug("Audio input status: %s", status)
-                if self._muted or self._stop_event.is_set():
+                if self._muted or self._suppressed or self._stop_event.is_set():
                     return
                 try:
                     self._audio_queue.put_nowait(indata[:, 0].copy())

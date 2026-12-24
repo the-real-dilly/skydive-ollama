@@ -18,6 +18,8 @@ ActionType = Literal[
     "press_key",
     "scroll",
     "wait",
+    "speak",
+    "open_url",
     # On-screen teaching / guidance overlay actions
     "point",
     "highlight",
@@ -34,7 +36,7 @@ MouseButton = Literal["left", "right", "middle"]
 HighlightShape = Literal["rect", "circle"]
 
 DESKTOP_MUTATING_ACTIONS: frozenset[str] = frozenset(
-    {"click", "move", "drag", "type_text", "press_key", "scroll"}
+    {"click", "move", "drag", "type_text", "press_key", "scroll", "speak", "open_url"}
 )
 OVERLAY_ACTIONS: frozenset[str] = frozenset({"point", "highlight", "note", "clear_overlay"})
 
@@ -60,6 +62,7 @@ class ActionSpec(BaseModel):
     label: str | None = None
     shape: HighlightShape = "rect"
     color: str | None = None
+    url: str | None = None
 
     def short_description(self) -> str:
         t = self.type
@@ -83,6 +86,12 @@ class ActionSpec(BaseModel):
             return f"Scroll {direction} at ({self.x}, {self.y})"
         if t == "wait":
             return f"Wait {self.seconds:.1f}s"
+        if t == "speak":
+            preview = (self.text or "")[:40]
+            suffix = "…" if self.text and len(self.text) > 40 else ""
+            return f'Speak "{preview}{suffix}"'
+        if t == "open_url":
+            return f"Open {self.url or self.text or ''}".strip()
         if t == "point":
             return f"Point at ({self.x}, {self.y}): {self.label or ''}".strip(": ")
         if t == "highlight":
@@ -179,6 +188,8 @@ def _action_json_schema() -> dict[str, Any]:
                     "press_key",
                     "scroll",
                     "wait",
+                    "speak",
+                    "open_url",
                     "point",
                     "highlight",
                     "note",
@@ -205,6 +216,7 @@ def _action_json_schema() -> dict[str, Any]:
             "label": {"type": ["string", "null"]},
             "shape": {"type": "string", "enum": ["rect", "circle"]},
             "color": {"type": ["string", "null"]},
+            "url": {"type": ["string", "null"]},
         },
         "required": ["type"],
     }
@@ -245,6 +257,9 @@ _ACTION_TYPE_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
     "key": ("press_key", {}),
     "hotkey": ("press_key", {}),
     "press": ("press_key", {}),
+    "say": ("speak", {}),
+    "talk": ("speak", {}),
+    "open": ("open_url", {}),
 }
 
 _TOP_LEVEL_ACTION_FIELDS = (
@@ -271,6 +286,7 @@ _TOP_LEVEL_ACTION_FIELDS = (
     "label",
     "color",
     "shape",
+    "url",
 )
 
 

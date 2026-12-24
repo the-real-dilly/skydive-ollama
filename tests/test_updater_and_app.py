@@ -55,3 +55,31 @@ def test_flat_shorthand_action_parsing():
 
     d3 = parse_agent_decision('{"action": "hotkey", "key": "ctrl+l"}')
     assert d3.action.type == "press_key" and d3.action.keys == ["ctrl", "l"]
+
+
+def test_speak_and_open_url_actions(monkeypatch):
+    from skydive_ollama.config import SPEED_PROFILES
+    from skydive_ollama.executor import DesktopExecutor
+    from skydive_ollama.models import ActionSpec, MonitorBounds
+
+    spoken: list[str] = []
+
+    class _FakeSpeech:
+        def speak(self, text: str, blocking: bool = True) -> bool:
+            spoken.append(text)
+            return True
+
+    opened: list[str] = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
+    mon = MonitorBounds(index=1, left=0, top=0, width=1000, height=1000)
+    exe = DesktopExecutor(speech=_FakeSpeech())
+
+    out_speak, _ = exe.execute(ActionSpec(type="speak", text="Hey everyone"), mon, SPEED_PROFILES["turbo"])
+    assert spoken == ["Hey everyone"] and "Spoke aloud" in out_speak
+
+    out_url, _ = exe.execute(ActionSpec(type="open_url", url="https://meet.new"), mon, SPEED_PROFILES["turbo"])
+    assert opened == ["https://meet.new"] and "Opened" in out_url
+
+    out_bad, _ = exe.execute(ActionSpec(type="open_url", url="file:///etc/passwd"), mon, SPEED_PROFILES["turbo"])
+    assert "Blocked" in out_bad and len(opened) == 1

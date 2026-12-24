@@ -82,6 +82,8 @@ AVAILABLE ACTIONS (`action.type`):
    - "press_key": keys (list of key names, e.g. ["{mod_key}", "l"] or ["enter"] or ["escape"])
    - "scroll": x, y, dx (int), dy (int; negative scrolls down, positive scrolls up)
    - "wait": seconds (number, e.g. 1.5 while an app or webpage loads)
+   - "speak": text (string — speaks out loud through the computer's speakers via TTS)
+   - "open_url": url (string — opens a website or app link in the default browser, e.g. "https://meet.new" or "https://meet.jit.si/stratos-room")
 2. On-screen teaching overlay:
    - "point": x, y, label (short pointer caption), color (optional hex like "#38bdf8")
    - "highlight": x, y, width, height, shape ("rect"|"circle"), label (optional), color (optional hex)
@@ -91,6 +93,12 @@ AVAILABLE ACTIONS (`action.type`):
    - "message": text (brief on-screen reply to user without taking an action)
    - "ask_user": text (ask user a clarifying question and pause)
    - "done": text (concise summary of what was accomplished)
+
+VIDEO CALLS & TALKING:
+- To start a video call:
+  - In Discord / Zoom / Teams / Slack: open the person's DM or channel and click the **Start Video Call** (camera) icon, then ensure camera/mic are unmuted.
+  - For an instant browser video call (no specific app requested): use `open_url` with `"https://meet.new"` (Google Meet) or `"https://meet.jit.si/<short-room-name>"` (Jitsi Meet), then click Join / Start.
+- To talk out loud (to the user or to someone on a call): use `{{"type": "speak", "text": "..."}}` with natural, concise spoken phrasing.
 
 SPEED — BATCHING:
 - You may add up to {max_batch} follow-up desktop actions in `extra_actions` (same format as `action`) when the next steps are certain and do not depend on seeing the screen change (e.g. click a field, then type_text with press_enter, or a hotkey followed by typing).
