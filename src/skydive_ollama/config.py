@@ -250,7 +250,7 @@ class SkydiveConfig(BaseModel):
     ollama_url: str = "http://localhost:11434"
     model: str = "qwen3-vl:8b"
     ollama_keep_alive: str = "15m"
-    ollama_num_predict: int = Field(default=512, ge=128, le=4096)
+    ollama_num_predict: int = Field(default=1024, ge=128, le=4096)
     devin: DevinFedConfig = Field(default_factory=DevinFedConfig)
     cli: CodingCliConfig = Field(default_factory=CodingCliConfig)
     request_timeout_s: float = 90.0

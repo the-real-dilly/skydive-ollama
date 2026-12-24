@@ -87,7 +87,7 @@ class OllamaClient:
         timeout_s: float = 90.0,
         transport: httpx.BaseTransport | None = None,
         keep_alive: str = "15m",
-        num_predict: int = 512,
+        num_predict: int = 1024,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_s = timeout_s
@@ -195,9 +195,12 @@ class OllamaClient:
             "messages": messages,
             "stream": False,
             "keep_alive": self.keep_alive,
+            # Thinking models (e.g. qwen3-vl) otherwise spend the token budget on hidden
+            # reasoning and return empty content.
+            "think": False,
             "options": {
                 "temperature": temperature,
-                "num_predict": self.num_predict,
+                "num_predict": self.num_predict if self.num_predict > 0 else -1,
             },
         }
         if use_structured_schema:
@@ -226,6 +229,20 @@ class OllamaClient:
         msg = data.get("message")
         if isinstance(msg, dict):
             content = str(msg.get("content") or "")
+        if not content.strip():
+            # Retry once: plain JSON mode (schema constraint can yield nothing on some
+            # models) with a generous token budget.
+            logger.info("Empty Ollama response; retrying without schema and with larger budget")
+            body["format"] = "json"
+            body["options"]["num_predict"] = max(self.num_predict, 2048)
+            try:
+                retry = self._client.post("/api/chat", json=body)
+                retry.raise_for_status()
+                msg = retry.json().get("message")
+                if isinstance(msg, dict):
+                    content = str(msg.get("content") or "")
+            except httpx.HTTPError:
+                pass
         if not content.strip():
             raise OllamaError(f"Ollama returned an empty response for model '{model}'")
 
