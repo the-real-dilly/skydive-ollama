@@ -203,6 +203,7 @@ class SkydiveApplication:
         self.panel.approve_requested.connect(self.agent.approve_pending_action)
         self.panel.deny_requested.connect(self.agent.deny_pending_action)
         self.panel.reset_memory_requested.connect(self.agent.reset_memory)
+        self.panel.close_requested.connect(QApplication.quit)
         self.overlay.annotations_changed.connect(self.panel.set_annotation_count)
 
     def start(self) -> None:

@@ -119,6 +119,7 @@ class SkydivePanel(QWidget):
     approve_requested = Signal()
     deny_requested = Signal()
     reset_memory_requested = Signal()
+    close_requested = Signal()
 
     def __init__(self, config: SkydiveConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -250,6 +251,14 @@ class SkydivePanel(QWidget):
         self.settings_btn.clicked.connect(self.settings_requested.emit)
         top_row.addWidget(self.settings_btn)
 
+        # Close button
+        self.close_btn = QPushButton("✕", self)
+        self.close_btn.setObjectName("closeBtn")
+        self.close_btn.setToolTip("Quit STRATOS")
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.clicked.connect(self.close_requested.emit)
+        top_row.addWidget(self.close_btn)
+
         outer.addLayout(top_row)
 
         # --- Prompt Input Row ---
@@ -371,6 +380,20 @@ class SkydivePanel(QWidget):
             QPushButton#pillBtn:hover, QPushButton#iconBtn:hover {{
                 background: rgba(255, 255, 255, 0.16);
                 border: 1px solid {accent};
+            }}
+            QPushButton#closeBtn {{
+                background: rgba(255, 255, 255, 0.08);
+                color: rgba(226, 232, 240, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 8px;
+                padding: 5px 9px;
+                font-size: 11px;
+                font-weight: 700;
+            }}
+            QPushButton#closeBtn:hover {{
+                background: #e11d48;
+                color: white;
+                border: 1px solid #f43f5e;
             }}
             QPushButton#primaryBtn {{
                 background: {accent};

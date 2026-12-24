@@ -59,7 +59,7 @@ class SettingsDialog(QDialog):
             }}
             QTabBar::tab:selected {{ background: #0f172a; color: {accent}; font-weight: 700; }}
             QTabBar::tab:hover {{ color: #e2e8f0; }}
-            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{
+            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
                 background: #111a2e; color: #e2e8f0; border: 1px solid #243049;
                 border-radius: 8px; padding: 5px 8px;
             }}
