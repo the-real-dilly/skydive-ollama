@@ -44,3 +44,14 @@ def test_extra_actions_parse():
         '"extra_actions":[{"type":"type_text","text":"hi"}]}'
     )
     assert len(d.all_actions()) == 2
+
+
+def test_flat_shorthand_action_parsing():
+    d1 = parse_agent_decision('```json\n{"action": "click", "coordinate": [450, 915]}\n```')
+    assert d1.action.type == "click" and d1.action.x == 450 and d1.action.y == 915
+
+    d2 = parse_agent_decision('{"action": "double_click", "coordinates": [120, 340]}')
+    assert d2.action.type == "click" and d2.action.clicks == 2 and d2.action.x == 120
+
+    d3 = parse_agent_decision('{"action": "hotkey", "key": "ctrl+l"}')
+    assert d3.action.type == "press_key" and d3.action.keys == ["ctrl", "l"]

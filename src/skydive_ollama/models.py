@@ -232,9 +232,83 @@ _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL | re.IGNORECASE)
 
 
+_ACTION_TYPE_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
+    "left_click": ("click", {"button": "left", "clicks": 1}),
+    "right_click": ("click", {"button": "right", "clicks": 1}),
+    "middle_click": ("click", {"button": "middle", "clicks": 1}),
+    "double_click": ("click", {"button": "left", "clicks": 2}),
+    "triple_click": ("click", {"button": "left", "clicks": 3}),
+    "mouse_move": ("move", {}),
+    "move_mouse": ("move", {}),
+    "left_click_drag": ("drag", {}),
+    "type": ("type_text", {}),
+    "key": ("press_key", {}),
+    "hotkey": ("press_key", {}),
+    "press": ("press_key", {}),
+}
+
+_TOP_LEVEL_ACTION_FIELDS = (
+    "coordinate",
+    "coordinates",
+    "start_coordinate",
+    "end_coordinate",
+    "to_coordinate",
+    "x",
+    "y",
+    "to_x",
+    "to_y",
+    "width",
+    "height",
+    "button",
+    "clicks",
+    "text",
+    "press_enter",
+    "keys",
+    "key",
+    "dx",
+    "dy",
+    "seconds",
+    "label",
+    "color",
+    "shape",
+)
+
+
 def _normalize_action_dict(action: Any) -> None:
     if not isinstance(action, dict):
         return
+
+    raw_type = action.get("type")
+    if isinstance(raw_type, str):
+        key = raw_type.strip().lower()
+        if key in _ACTION_TYPE_ALIASES:
+            canonical, extra = _ACTION_TYPE_ALIASES[key]
+            action["type"] = canonical
+            for k, v in extra.items():
+                action.setdefault(k, v)
+
+    # Unwrap coordinate arrays like {"coordinate": [450, 915]}.
+    for pair_key, xk, yk in (
+        ("coordinate", "x", "y"),
+        ("coordinates", "x", "y"),
+        ("start_coordinate", "x", "y"),
+        ("end_coordinate", "to_x", "to_y"),
+        ("to_coordinate", "to_x", "to_y"),
+    ):
+        pair = action.pop(pair_key, None)
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+            if action.get(xk) is None:
+                action[xk] = pair[0]
+            if action.get(yk) is None:
+                action[yk] = pair[1]
+
+    # Normalize single key string or "ctrl+l" into keys list.
+    single_key = action.pop("key", None)
+    if single_key and not action.get("keys"):
+        action["keys"] = single_key
+    if isinstance(action.get("keys"), str):
+        action["keys"] = [k.strip() for k in action["keys"].split("+") if k.strip()]
+
     for coord_key in ("x", "y", "to_x", "to_y", "width", "height"):
         val = action.get(coord_key)
         if isinstance(val, float):
@@ -277,16 +351,32 @@ def parse_agent_decision(raw_text: str) -> AgentDecision:
     if not isinstance(data, dict):
         raise ValueError("Model response JSON must be an object")
 
-    # Normalize mild schema variations smaller local models occasionally emit.
+    # Handle flat computer-use shorthand: {"action": "click", "coordinate": [450, 915]}
+    # or {"type": "click", "x": 450, "y": 915}.
+    raw_action = data.get("action")
+    if isinstance(raw_action, str):
+        built: dict[str, Any] = {"type": raw_action}
+        for field in _TOP_LEVEL_ACTION_FIELDS:
+            if field in data:
+                built[field] = data.pop(field)
+        data["action"] = built
+    elif raw_action is None and isinstance(data.get("type"), str):
+        built = {"type": data.pop("type")}
+        for field in _TOP_LEVEL_ACTION_FIELDS:
+            if field in data:
+                built[field] = data.pop(field)
+        data["action"] = built
+
+    # Normalize mild schema variations models occasionally emit.
     _normalize_action_dict(data.get("action"))
     extras = data.get("extra_actions")
     if isinstance(extras, list):
-        cleaned: list[Any] = []
+        cleaned_extras: list[Any] = []
         for item in extras:
             if isinstance(item, dict) and item.get("type"):
                 _normalize_action_dict(item)
-                cleaned.append(item)
-        data["extra_actions"] = cleaned
+                cleaned_extras.append(item)
+        data["extra_actions"] = cleaned_extras
     else:
         data["extra_actions"] = []
 
