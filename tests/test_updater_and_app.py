@@ -83,3 +83,63 @@ def test_speak_and_open_url_actions(monkeypatch):
 
     out_bad, _ = exe.execute(ActionSpec(type="open_url", url="file:///etc/passwd"), mon, SPEED_PROFILES["turbo"])
     assert "Blocked" in out_bad and len(opened) == 1
+
+
+def test_generate_image_and_copy_paste(monkeypatch, tmp_path):
+    from skydive_ollama.config import SPEED_PROFILES
+    from skydive_ollama.executor import DesktopExecutor
+    from skydive_ollama.models import ActionSpec, MonitorBounds
+
+    events: list[tuple] = []
+
+    class _FakeBackend:
+        def move_to(self, x: int, y: int, duration: float) -> None:
+            events.append(("move", x, y))
+
+        def click(self, x: int, y: int, button: str, clicks: int, interval: float = 0.045) -> None:
+            events.append(("click", x, y))
+
+        def drag_to(self, *a, **kw) -> None:
+            pass
+
+        def type_text(self, *a, **kw) -> None:
+            pass
+
+        def press_keys(self, keys: list[str]) -> None:
+            events.append(("keys", keys))
+
+        def scroll(self, *a, **kw) -> None:
+            pass
+
+    fake_png = tmp_path / "cat.png"
+    fake_png.write_bytes(b"\x89PNG\r\n\x1a\n")
+    monkeypatch.setattr("skydive_ollama.executor.time.sleep", lambda _s: None)
+    monkeypatch.setattr(
+        "skydive_ollama.image_gen.generate_image_file", lambda _p: (fake_png, "pollinations")
+    )
+    monkeypatch.setattr("skydive_ollama.image_gen.copy_image_to_clipboard", lambda _p: True)
+
+    mon = MonitorBounds(index=1, left=0, top=0, width=1000, height=1000)
+    exe = DesktopExecutor(backend=_FakeBackend())
+
+    out, xy = exe.execute(
+        ActionSpec(type="generate_image", text="a neon cyber cat", x=500, y=900, press_enter=True),
+        mon,
+        SPEED_PROFILES["turbo"],
+    )
+    assert "pasted, and sent" in out and xy == (500, 900)
+    assert any(e[0] == "keys" and e[1][-1] == "v" for e in events)
+    assert any(e[0] == "keys" and e[1] == ["enter"] for e in events)
+
+    events.clear()
+    out_copy, _ = exe.execute(ActionSpec(type="copy"), mon, SPEED_PROFILES["turbo"])
+    assert any(e[0] == "keys" and e[1][-1] == "c" for e in events)
+    assert "Copy" in out_copy or "Copied" in out_copy
+
+    events.clear()
+    out_paste, _ = exe.execute(
+        ActionSpec(type="paste", x=200, y=300, press_enter=True), mon, SPEED_PROFILES["turbo"]
+    )
+    assert "Pasted" in out_paste
+    assert any(e[0] == "keys" and e[1][-1] == "v" for e in events)
+    assert any(e[0] == "keys" and e[1] == ["enter"] for e in events)

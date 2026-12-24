@@ -304,4 +304,94 @@ class DesktopExecutor:
             webbrowser.open(raw_url)
             return f"Opened {raw_url}.", None
 
+        if t == "generate_image":
+            from .image_gen import copy_image_to_clipboard, generate_image_file
+
+            prompt = (action.text or action.label or "").strip()
+            if not prompt:
+                return "No image prompt provided for generate_image.", None
+            img_path, engine = generate_image_file(prompt)
+            copied = copy_image_to_clipboard(img_path)
+            mod = "command" if platform.system() == "Darwin" else "ctrl"
+            click_xy: tuple[int, int] | None = None
+            if action.x is not None and action.y is not None:
+                sx, sy = monitor.norm_to_screen(action.x, action.y)
+                if self.tracker:
+                    self.tracker.register_synthetic_mouse(sx, sy, duration_s=speed.move_duration_s + 0.1)
+                self.backend.move_to(sx, sy, duration=speed.move_duration_s)
+                self.backend.click(sx, sy, button="left", clicks=1, interval=speed.click_interval_s)
+                click_xy = (action.x, action.y)
+                time.sleep(0.1)
+            if copied:
+                if self.tracker:
+                    self.tracker.register_synthetic_keyboard(duration_s=0.6)
+                self.backend.press_keys([mod, "v"])
+                if action.press_enter:
+                    # Wait briefly for Discord / chat apps to attach the pasted image before Enter.
+                    time.sleep(0.55)
+                    self.backend.press_keys(["enter"])
+                    return f"Generated image ({engine}) at {img_path}, pasted, and sent.", click_xy
+                return f"Generated image ({engine}) at {img_path} and pasted from clipboard.", click_xy
+            return f"Generated image ({engine}) saved to {img_path} (clipboard copy unavailable).", click_xy
+
+        if t == "copy":
+            mod = "command" if platform.system() == "Darwin" else "ctrl"
+            if action.text:
+                try:
+                    import pyperclip
+
+                    pyperclip.copy(action.text)
+                    return f"Copied {len(action.text)} characters to clipboard.", None
+                except Exception as exc:
+                    return f"Clipboard copy failed: {exc}", None
+            if action.x is not None and action.y is not None:
+                sx, sy = monitor.norm_to_screen(action.x, action.y)
+                if self.tracker:
+                    self.tracker.register_synthetic_mouse(sx, sy, duration_s=speed.move_duration_s + 0.1)
+                self.backend.move_to(sx, sy, duration=speed.move_duration_s)
+                self.backend.click(sx, sy, button="left", clicks=1, interval=speed.click_interval_s)
+                time.sleep(0.05)
+            if self.tracker:
+                self.tracker.register_synthetic_keyboard(duration_s=0.3)
+            self.backend.press_keys([mod, "c"])
+            time.sleep(0.08)
+            snippet = ""
+            try:
+                import pyperclip
+
+                snippet = (pyperclip.paste() or "").strip()
+            except Exception:
+                pass
+            if snippet:
+                return f'Copied to clipboard: "{snippet[:200]}"', None
+            return "Pressed Copy (Ctrl/Cmd+C).", None
+
+        if t == "paste":
+            mod = "command" if platform.system() == "Darwin" else "ctrl"
+            if action.text:
+                try:
+                    import pyperclip
+
+                    pyperclip.copy(action.text)
+                    time.sleep(0.04)
+                except Exception:
+                    pass
+            click_xy = None
+            if action.x is not None and action.y is not None:
+                sx, sy = monitor.norm_to_screen(action.x, action.y)
+                if self.tracker:
+                    self.tracker.register_synthetic_mouse(sx, sy, duration_s=speed.move_duration_s + 0.1)
+                self.backend.move_to(sx, sy, duration=speed.move_duration_s)
+                self.backend.click(sx, sy, button="left", clicks=1, interval=speed.click_interval_s)
+                click_xy = (action.x, action.y)
+                time.sleep(0.06)
+            if self.tracker:
+                self.tracker.register_synthetic_keyboard(duration_s=0.35)
+            self.backend.press_keys([mod, "v"])
+            if action.press_enter:
+                time.sleep(0.12)
+                self.backend.press_keys(["enter"])
+                return "Pasted from clipboard and pressed Enter.", click_xy
+            return "Pasted from clipboard.", click_xy
+
         return f"No-op for action type '{t}'.", None

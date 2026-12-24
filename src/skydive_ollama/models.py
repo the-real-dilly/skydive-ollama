@@ -20,6 +20,9 @@ ActionType = Literal[
     "wait",
     "speak",
     "open_url",
+    "generate_image",
+    "copy",
+    "paste",
     # On-screen teaching / guidance overlay actions
     "point",
     "highlight",
@@ -36,7 +39,19 @@ MouseButton = Literal["left", "right", "middle"]
 HighlightShape = Literal["rect", "circle"]
 
 DESKTOP_MUTATING_ACTIONS: frozenset[str] = frozenset(
-    {"click", "move", "drag", "type_text", "press_key", "scroll", "speak", "open_url"}
+    {
+        "click",
+        "move",
+        "drag",
+        "type_text",
+        "press_key",
+        "scroll",
+        "speak",
+        "open_url",
+        "generate_image",
+        "copy",
+        "paste",
+    }
 )
 OVERLAY_ACTIONS: frozenset[str] = frozenset({"point", "highlight", "note", "clear_overlay"})
 
@@ -92,6 +107,14 @@ class ActionSpec(BaseModel):
             return f'Speak "{preview}{suffix}"'
         if t == "open_url":
             return f"Open {self.url or self.text or ''}".strip()
+        if t == "generate_image":
+            preview = (self.text or "")[:36]
+            suffix = "…" if self.text and len(self.text) > 36 else ""
+            return f'Generate & paste image "{preview}{suffix}"'
+        if t == "copy":
+            return "Copy to clipboard"
+        if t == "paste":
+            return "Paste from clipboard" + (" + Enter" if self.press_enter else "")
         if t == "point":
             return f"Point at ({self.x}, {self.y}): {self.label or ''}".strip(": ")
         if t == "highlight":
@@ -190,6 +213,9 @@ def _action_json_schema() -> dict[str, Any]:
                     "wait",
                     "speak",
                     "open_url",
+                    "generate_image",
+                    "copy",
+                    "paste",
                     "point",
                     "highlight",
                     "note",
@@ -260,6 +286,12 @@ _ACTION_TYPE_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
     "say": ("speak", {}),
     "talk": ("speak", {}),
     "open": ("open_url", {}),
+    "create_image": ("generate_image", {}),
+    "make_image": ("generate_image", {}),
+    "draw_image": ("generate_image", {}),
+    "send_image": ("generate_image", {}),
+    "copy_text": ("copy", {}),
+    "paste_text": ("paste", {}),
 }
 
 _TOP_LEVEL_ACTION_FIELDS = (

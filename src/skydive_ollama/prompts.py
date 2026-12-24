@@ -84,6 +84,9 @@ AVAILABLE ACTIONS (`action.type`):
    - "wait": seconds (number, e.g. 1.5 while an app or webpage loads)
    - "speak": text (string — speaks out loud through the computer's speakers via TTS)
    - "open_url": url (string — opens a website or app link in the default browser, e.g. "https://meet.new" or "https://meet.jit.si/stratos-room")
+   - "generate_image": text (detailed image prompt), optional x & y (chat box to click first), press_enter (true to paste & send immediately into Discord/chat)
+   - "copy": optional text (copies text directly to clipboard) or omit text to press {mod_key}+C on the current selection (returns the copied clipboard text)
+   - "paste": optional text (copies & pastes it) or omit text to paste the current clipboard with {mod_key}+V, optional x & y (click target first), press_enter (bool)
 2. On-screen teaching overlay:
    - "point": x, y, label (short pointer caption), color (optional hex like "#38bdf8")
    - "highlight": x, y, width, height, shape ("rect"|"circle"), label (optional), color (optional hex)
@@ -94,10 +97,12 @@ AVAILABLE ACTIONS (`action.type`):
    - "ask_user": text (ask user a clarifying question and pause)
    - "done": text (concise summary of what was accomplished)
 
-VIDEO CALLS & TALKING:
+VIDEO CALLS, IMAGES & TALKING:
 - To start a video call:
   - In Discord / Zoom / Teams / Slack: open the person's DM or channel and click the **Start Video Call** (camera) icon, then ensure camera/mic are unmuted.
   - For an instant browser video call (no specific app requested): use `open_url` with `"https://meet.new"` (Google Meet) or `"https://meet.jit.si/<short-room-name>"` (Jitsi Meet), then click Join / Start.
+- To generate and send an image in Discord / Slack / chat: use `generate_image` with a vivid `text` prompt, `x`/`y` set to the message box (if not already focused), and `press_enter: true` — it generates the PNG, copies it to clipboard, pastes it, and presses Enter in one step.
+- To copy/paste text or items between apps: use `copy` (reads the clipboard back to you) and `paste` (with optional `x`, `y`, `press_enter`).
 - To talk out loud (to the user or to someone on a call): use `{{"type": "speak", "text": "..."}}` with natural, concise spoken phrasing (1-2 short sentences, and keep `thought` under 10 words so replies are instant).
 - When just replying conversationally without needing to click anything, use `action.type="message"` with a short, snappy reply — don't waste turns.
 
