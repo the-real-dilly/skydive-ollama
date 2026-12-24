@@ -90,9 +90,10 @@ class PyAutoGuiBackend:
             previous = None
         try:
             pyperclip.copy(text)
+            time.sleep(0.04)
             mod = "command" if platform.system() == "Darwin" else "ctrl"
-            self._pg.hotkey(mod, "v")
-            time.sleep(0.08)
+            self._pg.hotkey(mod, "v", interval=0.03)
+            time.sleep(0.12)
         except Exception:
             return False
         finally:
@@ -123,6 +124,8 @@ class PyAutoGuiBackend:
                 if interval > 0:
                     time.sleep(interval)
         if press_enter:
+            # Brief pause so Electron/web inputs (e.g. Discord) commit text before Enter submits.
+            time.sleep(0.08)
             self._pg.press("enter")
 
     def press_keys(self, keys: list[str]) -> None:

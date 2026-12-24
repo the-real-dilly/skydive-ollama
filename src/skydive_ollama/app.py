@@ -367,10 +367,12 @@ class SkydiveApplication:
             self.agent.pause("Paused by user")
 
     def _on_mode_changed(self, mode: str) -> None:
-        if mode in ("auto", "act", "guide"):
+        if mode in ("auto", "act", "guide", "cyco"):
             self.config.mode = mode  # type: ignore[assignment]
             self.config.save()
             self.panel.append_log(f"Switched mode to {mode.upper()}.")
+            if mode == "cyco":
+                self.agent.approve_pending_action()
 
     def _toggle_mic(self) -> None:
         if not self.voice.is_available:
