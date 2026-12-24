@@ -148,7 +148,7 @@ class VoiceConfig(BaseModel):
     enabled: bool = True
     start_muted: bool = False
     speak_replies: bool = True
-    tts_rate: int = Field(default=1, ge=-5, le=5)
+    tts_rate: int = Field(default=2, ge=-5, le=5)
     tts_voice: str = ""
     preload_model: bool = True
     whisper_model: str = "base.en"
@@ -157,8 +157,8 @@ class VoiceConfig(BaseModel):
     input_device: int | None = None
     sample_rate: int = 16000
     vad_rms_threshold: float = 0.018
-    silence_duration_s: float = 0.75
-    min_speech_duration_s: float = 0.30
+    silence_duration_s: float = 0.50
+    min_speech_duration_s: float = 0.25
     stop_phrases: list[str] = Field(
         default_factory=lambda: ["stop", "stop stratos", "stop skydive", "cancel", "abort", "halt"]
     )

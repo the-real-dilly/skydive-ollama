@@ -237,10 +237,12 @@ class SkydiveApplication:
         if self._enable_global_hooks:
             self.input_monitor.start()
 
+        import threading
+
+        threading.Thread(target=self.speech.warmup, daemon=True, name="stratos-tts-warmup").start()
+
         warm = getattr(self.provider, "warmup", None)
         if warm is not None:
-            import threading
-
             threading.Thread(
                 target=lambda: warm(self.config.model), daemon=True, name="stratos-warmup"
             ).start()

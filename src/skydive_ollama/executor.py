@@ -274,7 +274,7 @@ class DesktopExecutor:
                 from .tts import SpeechEngine
 
                 self.speech = SpeechEngine()
-            ok = self.speech.speak(text, blocking=True)
+            ok = self.speech.speak(text, blocking=False)
             if ok:
                 return f'Spoke aloud: "{text[:80]}".', None
             return "TTS backend not available on this system.", None

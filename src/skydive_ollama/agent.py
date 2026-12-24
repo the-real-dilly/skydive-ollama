@@ -437,7 +437,10 @@ class SkydiveAgent:
                 )
                 if decision.thought:
                     self.callbacks.on_log(f"[Thinking] {decision.thought.strip()}")
-                if decision.message:
+                if decision.message and not (
+                    decision.action.type == "speak"
+                    and decision.message.strip() == (decision.action.text or "").strip()
+                ):
                     self.callbacks.on_message(decision.message)
 
                 # Check dual-layer safeguards before acting.

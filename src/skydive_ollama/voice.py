@@ -172,7 +172,7 @@ class LocalVoiceListener:
         try:
             import sounddevice as sd
 
-            blocksize = int(self.config.sample_rate * 0.1)  # 100ms chunks
+            blocksize = int(self.config.sample_rate * 0.05)  # 50ms chunks for fast end-of-speech
 
             def audio_callback(indata, _frames, _time_info, status) -> None:
                 if status:
@@ -239,15 +239,21 @@ class LocalVoiceListener:
             min_speech_duration_s=self.config.min_speech_duration_s,
         )
 
+        if self.config.preload_model:
+            try:
+                self._ensure_model()
+            except Exception as exc:
+                logger.warning("Whisper preload failed (will retry on speech): %s", exc)
+
         while not self._stop_event.is_set():
             try:
-                chunk = self._audio_queue.get(timeout=0.15)
+                chunk = self._audio_queue.get(timeout=0.1)
             except queue.Empty:
-                if self._muted:
+                if self._muted or self._suppressed:
                     segmenter.reset()
                 continue
 
-            if self._muted:
+            if self._muted or self._suppressed:
                 segmenter.reset()
                 self.on_audio_level(0.0)
                 continue
@@ -260,10 +266,13 @@ class LocalVoiceListener:
 
             try:
                 model = self._ensure_model()
+                # SpeechSegmenter already trimmed silence; skip redundant Silero VAD & timestamps.
                 segments, _info = model.transcribe(
                     segment,
                     beam_size=1,
-                    vad_filter=True,
+                    vad_filter=False,
+                    condition_on_previous_text=False,
+                    without_timestamps=True,
                 )
                 text = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
                 if not text:

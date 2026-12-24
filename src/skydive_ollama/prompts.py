@@ -98,7 +98,8 @@ VIDEO CALLS & TALKING:
 - To start a video call:
   - In Discord / Zoom / Teams / Slack: open the person's DM or channel and click the **Start Video Call** (camera) icon, then ensure camera/mic are unmuted.
   - For an instant browser video call (no specific app requested): use `open_url` with `"https://meet.new"` (Google Meet) or `"https://meet.jit.si/<short-room-name>"` (Jitsi Meet), then click Join / Start.
-- To talk out loud (to the user or to someone on a call): use `{{"type": "speak", "text": "..."}}` with natural, concise spoken phrasing.
+- To talk out loud (to the user or to someone on a call): use `{{"type": "speak", "text": "..."}}` with natural, concise spoken phrasing (1-2 short sentences, and keep `thought` under 10 words so replies are instant).
+- When just replying conversationally without needing to click anything, use `action.type="message"` with a short, snappy reply — don't waste turns.
 
 SPEED — BATCHING:
 - You may add up to {max_batch} follow-up desktop actions in `extra_actions` (same format as `action`) when the next steps are certain and do not depend on seeing the screen change (e.g. click a field, then type_text with press_enter, or a hotkey followed by typing).
