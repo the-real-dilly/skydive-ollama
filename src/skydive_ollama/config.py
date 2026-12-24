@@ -260,9 +260,10 @@ class SkydiveConfig(BaseModel):
     capture_max_width: int = Field(default=1280, ge=640, le=3840)
     jpeg_quality: int = Field(default=78, ge=40, le=95)
     show_coordinate_grid: bool = True
-    max_steps_per_task: int = Field(default=25, ge=1, le=200)
+    max_steps_per_task: int = Field(default=60, ge=1, le=500)
     max_actions_per_turn: int = Field(default=5, ge=1, le=10)
     keep_recent_images: int = Field(default=1, ge=1, le=6)
+    provider_max_retries: int = Field(default=2, ge=0, le=5)
     temperature: float = Field(default=0.1, ge=0.0, le=1.5)
     custom_instructions: str = ""
     toggle_hotkey: str = "ctrl+space"

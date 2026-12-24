@@ -79,6 +79,8 @@ class SkydiveAgent:
         self._steering_queue: queue.Queue[str] = queue.Queue()
         self._history: list[_HistoryTurn] = []
         self._history_lock = threading.Lock()
+        self._last_goal: str = ""
+        self._completed_steps: list[str] = []
         self._last_click: tuple[int, int] | None = None
         self._last_thumb: Any = None
         self._state: str = "idle"
@@ -174,6 +176,8 @@ class SkydiveAgent:
     def reset_memory(self) -> None:
         with self._history_lock:
             self._history.clear()
+        self._last_goal = ""
+        self._completed_steps.clear()
         self._last_click = None
         self._last_thumb = None
         if hasattr(self.provider, "reset_session"):
@@ -230,13 +234,59 @@ class SkydiveAgent:
         return messages
 
     def _append_history(self, role: str, content: str, image_b64: str | None = None) -> None:
+        keep_imgs = max(1, self.config.keep_recent_images)
         with self._history_lock:
             self._history.append(_HistoryTurn(role=role, content=content, image_b64=image_b64))
+            # Drop old base64 screenshots so long 100+ step runs keep memory flat.
+            img_turns = [t for t in self._history if t.image_b64 is not None]
+            if len(img_turns) > keep_imgs:
+                for stale in img_turns[:-keep_imgs]:
+                    stale.image_b64 = None
+            if len(self._history) > 40:
+                del self._history[:-40]
+
+    @staticmethod
+    def _action_signature(action: Any) -> tuple[Any, ...]:
+        """Coarse fingerprint of an action to catch repeated no-op loops."""
+        rx = round((action.x or 0) / 15) if getattr(action, "x", None) is not None else None
+        ry = round((action.y or 0) / 15) if getattr(action, "y", None) is not None else None
+        keys = tuple(getattr(action, "keys", None) or ())
+        text = (getattr(action, "text", None) or "")[:40]
+        return (action.type, rx, ry, keys, text)
+
+    def _request_decision_with_retry(
+        self, model: str, messages: list[dict[str, Any]]
+    ) -> AgentDecision:
+        """Call provider.chat_decision with short retries so transient glitches don't abort long tasks."""
+        max_retries = max(0, self.config.provider_max_retries)
+        for attempt in range(max_retries + 1):
+            try:
+                return self.provider.chat_decision(
+                    model=model,
+                    messages=messages,
+                    temperature=self.config.temperature,
+                )
+            except ProviderError as exc:
+                if attempt >= max_retries or self._stop_event.is_set():
+                    raise
+                delay = 1.5 * (attempt + 1)
+                self.callbacks.on_log(
+                    f"[Retry {attempt + 1}/{max_retries}] {exc} — retrying in {delay:.1f}s..."
+                )
+                self._set_state("thinking", f"Retrying ({attempt + 1}/{max_retries})...")
+                end = time.monotonic() + delay
+                while time.monotonic() < end and not self._stop_event.is_set():
+                    time.sleep(0.1)
+                if self._stop_event.is_set():
+                    raise
+        raise ProviderError("Model request failed")
 
     def _run_loop(self) -> None:
         steps = 0
         last_action_outcome = ""
         current_goal = ""
+        stagnant_steps = 0
+        recent_signatures: list[tuple[Any, ...]] = []
 
         try:
             self.tracker.set_agent_active(True)
@@ -252,10 +302,23 @@ class SkydiveAgent:
                 if new_inputs:
                     joined = " | ".join(new_inputs)
                     if not current_goal:
-                        current_goal = joined
-                        turn_prompt = f"User request: {current_goal}\nInspect the live screen and return your next JSON action."
+                        if joined.lower() in ("continue", "keep going", "go on", "resume") and self._last_goal:
+                            current_goal = self._last_goal
+                            turn_prompt = (
+                                f"Continue working on the previous goal: {current_goal}\n"
+                                "Inspect the live screen and pick up where you left off."
+                            )
+                        else:
+                            current_goal = joined
+                            self._last_goal = current_goal
+                            self._completed_steps.clear()
+                            turn_prompt = (
+                                f"User request: {current_goal}\n"
+                                "Inspect the live screen and return your next JSON action."
+                            )
                     else:
                         current_goal = f"{current_goal} (Updated instruction: {joined})"
+                        self._last_goal = current_goal
                         turn_prompt = (
                             f"MID-TASK USER STEERING: {joined}\n"
                             "Prioritize this updated instruction on the current screen."
@@ -264,10 +327,10 @@ class SkydiveAgent:
                     turn_prompt = (
                         f"Continue working on: {current_goal}\n"
                         f"Previous step result: {last_action_outcome or 'Screen refreshed.'}\n"
-                        "Inspect the updated screen and decide the next single step, or return action.type='done' if finished."
+                        "Inspect the updated screen and decide the next step, or return action.type='done' if finished."
                     )
 
-                self._set_state("watching", "Watching screen...")
+                self._set_state("watching", f"Step {steps + 1}/{self.config.max_steps_per_task} · Watching...")
                 frame = self.capturer.capture(
                     monitor_index=self.config.monitor_index,
                     max_width=self.config.capture_max_width,
@@ -288,24 +351,43 @@ class SkydiveAgent:
 
                 diff = frame_difference(self._last_thumb, frame.thumbnail)
                 self._last_thumb = frame.thumbnail
+                if steps > 0 and diff < 0.004:
+                    stagnant_steps += 1
+                else:
+                    stagnant_steps = 0
+
                 if frame.active_window:
                     turn_prompt = f"Active window: {frame.active_window}\n{turn_prompt}"
-                if steps > 0 and diff < 0.004:
+                turn_prompt = f"Progress: Step {steps + 1} of {self.config.max_steps_per_task}\n{turn_prompt}"
+
+                if self._completed_steps:
+                    digest = "\n".join(self._completed_steps[-20:])
+                    turn_prompt += f"\n\nCompleted steps so far ({len(self._completed_steps)} total):\n{digest}"
+
+                repeated_action = (
+                    len(recent_signatures) >= 2 and recent_signatures[-1] == recent_signatures[-2]
+                )
+                if stagnant_steps >= 2 or repeated_action:
+                    turn_prompt += (
+                        "\n\nSTUCK WARNING: The screen did not change or you repeated the same action. "
+                        "Do NOT repeat the exact same click/key again — try a different approach "
+                        "(adjust coordinates, focus the window, use a keyboard shortcut, scroll, or ask_user)."
+                    )
+                elif steps > 0 and diff < 0.004:
                     turn_prompt += "\nNote: The screen barely changed after your previous action."
 
                 if self._stop_event.is_set():
                     break
 
                 active_model = self.config.active_model_name()
-                self._set_state("thinking", f"Thinking ({self.config.active_model_label()})...")
+                self._set_state(
+                    "thinking",
+                    f"Step {steps + 1}/{self.config.max_steps_per_task} · Thinking ({self.config.active_model_label()})...",
+                )
                 messages = self._build_ollama_messages(turn_prompt, frame.base64_jpeg)
 
                 try:
-                    decision = self.provider.chat_decision(
-                        model=active_model,
-                        messages=messages,
-                        temperature=self.config.temperature,
-                    )
+                    decision = self._request_decision_with_retry(active_model, messages)
                 except ProviderError as exc:
                     self.callbacks.on_error(str(exc))
                     self._set_state("error", f"{self.config.provider} error")
@@ -405,6 +487,12 @@ class SkydiveAgent:
                         if self._stop_event.is_set() or not self._pause_event.is_set():
                             break
                     last_action_outcome = " ".join(outcomes)
+                    recent_signatures.append(self._action_signature(action))
+                    if len(recent_signatures) > 6:
+                        del recent_signatures[:-6]
+                    step_num = len(self._completed_steps) + 1
+                    label = decision.status or action.short_description()
+                    self._completed_steps.append(f"{step_num}. {label} ({action.short_description()})")
                     # Brief settle wait so the target app paints its response.
                     if speed.post_action_settle_s > 0 and not self._stop_event.is_set():
                         time.sleep(speed.post_action_settle_s)
@@ -414,7 +502,7 @@ class SkydiveAgent:
             if steps >= self.config.max_steps_per_task:
                 self.callbacks.on_message(
                     f"Reached the {self.config.max_steps_per_task}-step limit. "
-                    "Tell me to continue if you'd like me to keep going."
+                    "Type 'continue' if you'd like me to keep going."
                 )
                 self._set_state("idle", "Step limit reached")
         except Exception as exc:
