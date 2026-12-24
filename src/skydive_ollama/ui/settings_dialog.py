@@ -47,6 +47,44 @@ class SettingsDialog(QDialog):
         self._config = config.model_copy(deep=True)
         self._monitors = monitors or [MonitorBounds(index=1, left=0, top=0, width=1920, height=1080)]
 
+        accent = self._config.appearance.accent_color
+        self.setStyleSheet(
+            f"""
+            QDialog {{ background: #0b1220; color: #e2e8f0; }}
+            QLabel, QCheckBox, QRadioButton {{ color: #e2e8f0; }}
+            QTabWidget::pane {{ border: 1px solid #1e293b; border-radius: 10px; background: #0f172a; }}
+            QTabBar::tab {{
+                background: transparent; color: #94a3b8; padding: 8px 14px;
+                border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 2px;
+            }}
+            QTabBar::tab:selected {{ background: #0f172a; color: {accent}; font-weight: 700; }}
+            QTabBar::tab:hover {{ color: #e2e8f0; }}
+            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{
+                background: #111a2e; color: #e2e8f0; border: 1px solid #243049;
+                border-radius: 8px; padding: 5px 8px;
+            }}
+            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+                border: 1px solid {accent};
+            }}
+            QComboBox QAbstractItemView {{
+                background: #111a2e; color: #e2e8f0; selection-background-color: {accent};
+                selection-color: #0b1120;
+            }}
+            QPushButton {{
+                background: #1a2540; color: #e2e8f0; border: 1px solid #2a3858;
+                border-radius: 8px; padding: 6px 14px; font-weight: 600;
+            }}
+            QPushButton:hover {{ border: 1px solid {accent}; }}
+            QPushButton:default {{ background: {accent}; color: #0b1120; border: none; }}
+            QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px;
+                border: 1px solid #334155; background: #111a2e; }}
+            QCheckBox::indicator:checked {{ background: {accent}; border: 1px solid {accent}; }}
+            QSlider::groove:horizontal {{ height: 4px; background: #243049; border-radius: 2px; }}
+            QSlider::handle:horizontal {{ background: {accent}; width: 14px; margin: -5px 0;
+                border-radius: 7px; }}
+            """
+        )
+
         layout = QVBoxLayout(self)
         tabs = QTabWidget(self)
         tabs.addTab(self._build_provider_tab(), "Provider & Screen")
