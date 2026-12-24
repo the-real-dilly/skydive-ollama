@@ -88,11 +88,13 @@ class OllamaClient:
         transport: httpx.BaseTransport | None = None,
         keep_alive: str = "15m",
         num_predict: int = 1024,
+        num_ctx: int = 8192,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_s = timeout_s
         self.keep_alive = keep_alive
         self.num_predict = num_predict
+        self.num_ctx = num_ctx
         self._client = httpx.Client(
             base_url=self.base_url,
             timeout=httpx.Timeout(connect=5.0, read=timeout_s, write=30.0, pool=5.0),
@@ -201,6 +203,7 @@ class OllamaClient:
             "options": {
                 "temperature": temperature,
                 "num_predict": self.num_predict if self.num_predict > 0 else -1,
+                "num_ctx": self.num_ctx,
             },
         }
         if use_structured_schema:

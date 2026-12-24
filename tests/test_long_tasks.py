@@ -183,3 +183,39 @@ def test_cyco_mode_auto_accepts_risky_and_questions(monkeypatch):
     _wait_idle(agent)
     assert not approvals
     assert "Done in cyco" in messages
+
+
+def test_unlimited_steps_and_cross_task_memory(monkeypatch):
+    monkeypatch.setattr("skydive_ollama.agent.time.sleep", lambda _s: None)
+    cfg = SkydiveConfig(mode="act", action_speed="turbo", max_steps_per_task=0)
+    # 27 clicks + done -> triggers compaction (>25 steps) without hitting any step cap.
+    clicks = [
+        AgentDecision(status=f"Step {i}", action=ActionSpec(type="click", x=10 + i * 10, y=500))
+        for i in range(27)
+    ]
+    provider = _ScriptedProvider(
+        [
+            *clicks,
+            AgentDecision(status="Done", action=ActionSpec(type="done", text="Finished part 1")),
+            AgentDecision(status="Done 2", action=ActionSpec(type="done", text="Finished part 2")),
+        ]
+    )
+    messages: list[str] = []
+    agent = SkydiveAgent(
+        config=cfg,
+        ollama=provider,  # type: ignore[arg-type]
+        capturer=_FakeCapturer(),  # type: ignore[arg-type]
+        executor=DesktopExecutor(backend=_FakeBackend()),  # type: ignore[arg-type]
+        callbacks=AgentCallbacks(on_message=messages.append),
+    )
+    agent.submit_instruction("Long task part 1")
+    _wait_idle(agent)
+    assert "Finished part 1" in messages
+    assert any("Task milestones:" in n for n in agent._conversation_notes)
+
+    # Second task in the same conversation should remember part 1!
+    agent.submit_instruction("Now do part 2")
+    _wait_idle(agent)
+    assert "Finished part 2" in messages
+    assert "Finished part 1" in provider.prompts[-1]
+    assert "Conversation memory" in provider.prompts[-1]

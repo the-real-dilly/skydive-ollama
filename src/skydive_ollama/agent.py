@@ -81,6 +81,8 @@ class SkydiveAgent:
         self._history_lock = threading.Lock()
         self._last_goal: str = ""
         self._completed_steps: list[str] = []
+        self._total_task_steps: int = 0
+        self._conversation_notes: list[str] = []
         self._last_click: tuple[int, int] | None = None
         self._last_thumb: Any = None
         self._state: str = "idle"
@@ -178,6 +180,8 @@ class SkydiveAgent:
             self._history.clear()
         self._last_goal = ""
         self._completed_steps.clear()
+        self._total_task_steps = 0
+        self._conversation_notes.clear()
         self._last_click = None
         self._last_thumb = None
         if hasattr(self.provider, "reset_session"):
@@ -281,16 +285,31 @@ class SkydiveAgent:
                     raise
         raise ProviderError("Model request failed")
 
+    def _remember(self, note: str) -> None:
+        """Record a concise persistent note for long multi-task conversations."""
+        cleaned = " ".join(note.split()).strip()
+        if not cleaned:
+            return
+        self._conversation_notes.append(cleaned[:220])
+        if len(self._conversation_notes) > 40:
+            del self._conversation_notes[:-40]
+
     def _run_loop(self) -> None:
         steps = 0
         last_action_outcome = ""
         current_goal = ""
         stagnant_steps = 0
         recent_signatures: list[tuple[Any, ...]] = []
+        unlimited = self.config.max_steps_per_task <= 0
+
+        def _step_label(n: int) -> str:
+            return f"Step {n}" if unlimited else f"Step {n}/{self.config.max_steps_per_task}"
 
         try:
             self.tracker.set_agent_active(True)
-            while not self._stop_event.is_set() and steps < self.config.max_steps_per_task:
+            while not self._stop_event.is_set() and (
+                unlimited or steps < self.config.max_steps_per_task
+            ):
                 # Respect pause (e.g. human took over mouse/keyboard).
                 while not self._pause_event.is_set() and not self._stop_event.is_set():
                     time.sleep(0.08)
@@ -312,6 +331,8 @@ class SkydiveAgent:
                             current_goal = joined
                             self._last_goal = current_goal
                             self._completed_steps.clear()
+                            self._total_task_steps = 0
+                            self._remember(f"User: {joined}")
                             turn_prompt = (
                                 f"User request: {current_goal}\n"
                                 "Inspect the live screen and return your next JSON action."
@@ -319,6 +340,7 @@ class SkydiveAgent:
                     else:
                         current_goal = f"{current_goal} (Updated instruction: {joined})"
                         self._last_goal = current_goal
+                        self._remember(f"User steered: {joined}")
                         turn_prompt = (
                             f"MID-TASK USER STEERING: {joined}\n"
                             "Prioritize this updated instruction on the current screen."
@@ -330,7 +352,7 @@ class SkydiveAgent:
                         "Inspect the updated screen and decide the next step, or return action.type='done' if finished."
                     )
 
-                self._set_state("watching", f"Step {steps + 1}/{self.config.max_steps_per_task} · Watching...")
+                self._set_state("watching", f"{_step_label(steps + 1)} · Watching...")
                 frame = self.capturer.capture(
                     monitor_index=self.config.monitor_index,
                     max_width=self.config.capture_max_width,
@@ -358,11 +380,22 @@ class SkydiveAgent:
 
                 if frame.active_window:
                     turn_prompt = f"Active window: {frame.active_window}\n{turn_prompt}"
-                turn_prompt = f"Progress: Step {steps + 1} of {self.config.max_steps_per_task}\n{turn_prompt}"
+                progress_txt = (
+                    f"Progress: Step {steps + 1} (unlimited)"
+                    if unlimited
+                    else f"Progress: Step {steps + 1} of {self.config.max_steps_per_task}"
+                )
+                turn_prompt = f"{progress_txt}\n{turn_prompt}"
+
+                if self._conversation_notes:
+                    mem_lines = "\n".join(f"- {n}" for n in self._conversation_notes[-18:])
+                    turn_prompt += f"\n\nConversation memory (earlier in this session):\n{mem_lines}"
 
                 if self._completed_steps:
                     digest = "\n".join(self._completed_steps[-20:])
-                    turn_prompt += f"\n\nCompleted steps so far ({len(self._completed_steps)} total):\n{digest}"
+                    turn_prompt += (
+                        f"\n\nCompleted steps so far ({self._total_task_steps} total):\n{digest}"
+                    )
 
                 repeated_action = (
                     len(recent_signatures) >= 2 and recent_signatures[-1] == recent_signatures[-2]
@@ -382,7 +415,7 @@ class SkydiveAgent:
                 active_model = self.config.active_model_name()
                 self._set_state(
                     "thinking",
-                    f"Step {steps + 1}/{self.config.max_steps_per_task} · Thinking ({self.config.active_model_label()})...",
+                    f"{_step_label(steps + 1)} · Thinking ({self.config.active_model_label()})...",
                 )
                 messages = self._build_ollama_messages(turn_prompt, frame.base64_jpeg)
 
@@ -440,6 +473,7 @@ class SkydiveAgent:
                 action = decision.action
                 if action.type == "done":
                     summary = action.text or decision.message or "Done."
+                    self._remember(f"Completed: {summary}")
                     self.callbacks.on_message(summary)
                     self._set_state("idle", "Done")
                     return
@@ -454,11 +488,15 @@ class SkydiveAgent:
                         steps += 1
                         continue
                     question = action.text or decision.message or "How would you like to proceed?"
+                    self._remember(f"Asked user: {question}")
                     self.callbacks.on_message(question)
                     self._set_state("idle", "Waiting for your reply")
                     return
 
                 if action.type == "message":
+                    reply = action.text or decision.message or ""
+                    if reply:
+                        self._remember(f"Assistant: {reply}")
                     if action.text and action.text != decision.message:
                         self.callbacks.on_message(action.text)
                     self._set_state("idle", "Ready")
@@ -498,16 +536,24 @@ class SkydiveAgent:
                     recent_signatures.append(self._action_signature(action))
                     if len(recent_signatures) > 6:
                         del recent_signatures[:-6]
-                    step_num = len(self._completed_steps) + 1
+                    self._total_task_steps += 1
                     label = decision.status or action.short_description()
-                    self._completed_steps.append(f"{step_num}. {label} ({action.short_description()})")
+                    self._completed_steps.append(
+                        f"{self._total_task_steps}. {label} ({action.short_description()})"
+                    )
+                    # Compact older steps into persistent milestones on very long tasks.
+                    if len(self._completed_steps) > 25:
+                        older = self._completed_steps[:10]
+                        del self._completed_steps[:10]
+                        brief = "; ".join(s.split(" (", 1)[0] for s in older)
+                        self._remember(f"Task milestones: {brief}")
                     # Brief settle wait so the target app paints its response.
                     if speed.post_action_settle_s > 0 and not self._stop_event.is_set():
                         time.sleep(speed.post_action_settle_s)
 
                 steps += 1
 
-            if steps >= self.config.max_steps_per_task:
+            if not unlimited and steps >= self.config.max_steps_per_task:
                 self.callbacks.on_message(
                     f"Reached the {self.config.max_steps_per_task}-step limit. "
                     "Type 'continue' if you'd like me to keep going."

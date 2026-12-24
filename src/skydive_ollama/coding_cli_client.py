@@ -127,6 +127,8 @@ class CodingCliClient:
         self._acp_initialized: bool = False
         self._acp_system_sent: bool = False
         self._acp_supports_image: bool = True
+        self._acp_turn_count: int = 0
+        self.acp_rollover_turns: int = 20
 
         # Active headless subprocess handle for instant cancellation
         self._headless_proc: subprocess.Popen[str] | None = None
@@ -511,40 +513,75 @@ class CodingCliClient:
         frame_path = self._write_frame_file(image_b64) if image_b64 else None
 
         with self._lock:
-            session_id = self._ensure_acp_session_unlocked(model)
-            prompt_blocks: list[dict[str, Any]] = []
-
-            prefix = ""
-            if not self._acp_system_sent and system_text:
-                prefix = (
-                    f"{system_text}\n\n"
-                    "IMPORTANT FOR CODING CLI:\n"
-                    "- Do NOT run shell commands, edit files, or invoke workspace tools.\n"
-                    "- STRATOS executes desktop actions under its own safety gate.\n"
-                    "- Reply ONLY with ONE valid JSON object matching this schema:\n"
-                    f"{json.dumps(decision_json_schema())}\n\n"
+            if (
+                self._acp_session_id
+                and self.acp_rollover_turns > 0
+                and self._acp_turn_count >= self.acp_rollover_turns
+            ):
+                logger.info(
+                    "Rolling over %s ACP session after %d turns to keep context fresh.",
+                    self.label,
+                    self._acp_turn_count,
                 )
-                self._acp_system_sent = True
+                self._acp_session_id = None
+                self._acp_system_sent = False
+                self._acp_turn_count = 0
 
-            full_text = f"{prefix}{user_text}"
-            if frame_path and not self._acp_supports_image:
-                full_text += f"\n\nLatest desktop screenshot file: {frame_path}"
-            prompt_blocks.append({"type": "text", "text": full_text})
+            def _send_once() -> tuple[dict[str, Any], list[str]]:
+                session_id = self._ensure_acp_session_unlocked(model)
+                prompt_blocks: list[dict[str, Any]] = []
 
-            if image_b64 and self._acp_supports_image:
-                prompt_blocks.append({"type": "image", "data": image_b64, "mimeType": "image/jpeg"})
+                prefix = ""
+                if not self._acp_system_sent and system_text:
+                    prefix = (
+                        f"{system_text}\n\n"
+                        "IMPORTANT FOR CODING CLI:\n"
+                        "- Do NOT run shell commands, edit files, or invoke workspace tools.\n"
+                        "- STRATOS executes desktop actions under its own safety gate.\n"
+                        "- Reply ONLY with ONE valid JSON object matching this schema:\n"
+                        f"{json.dumps(decision_json_schema())}\n\n"
+                    )
+                    self._acp_system_sent = True
 
-            chunks: list[str] = []
-            try:
-                result = self._acp_rpc_unlocked(
+                full_text = f"{prefix}{user_text}"
+                if frame_path and not self._acp_supports_image:
+                    full_text += f"\n\nLatest desktop screenshot file: {frame_path}"
+                prompt_blocks.append({"type": "text", "text": full_text})
+
+                if image_b64 and self._acp_supports_image:
+                    prompt_blocks.append(
+                        {"type": "image", "data": image_b64, "mimeType": "image/jpeg"}
+                    )
+
+                local_chunks: list[str] = []
+                res = self._acp_rpc_unlocked(
                     "session/prompt",
                     {"sessionId": session_id, "prompt": prompt_blocks},
-                    collect_chunks=chunks,
+                    collect_chunks=local_chunks,
                 )
-            except CodingCliError:
+                return res, local_chunks
+
+            try:
+                result, chunks = _send_once()
+                self._acp_turn_count += 1
+            except CodingCliError as exc:
+                err_low = str(exc).lower()
+                ctx_overflow = any(
+                    k in err_low for k in ("context", "too long", "token limit", "maximum", "exceed")
+                )
                 if self._acp_proc is None or self._acp_proc.poll() is not None:
                     self._stop_acp_unlocked()
-                raise
+                if ctx_overflow:
+                    logger.info(
+                        "%s ACP hit context limit; rolling over to a fresh session.", self.label
+                    )
+                    self._acp_session_id = None
+                    self._acp_system_sent = False
+                    self._acp_turn_count = 0
+                    result, chunks = _send_once()
+                    self._acp_turn_count += 1
+                else:
+                    raise
 
         combined = "".join(chunks).strip()
         if not combined and isinstance(result.get("text"), str):
@@ -582,7 +619,7 @@ class CodingCliClient:
             json.dumps(decision_json_schema()),
         ]
         if history_lines:
-            parts.append("RECENT SESSION HISTORY:\n" + "\n".join(history_lines[-8:]))
+            parts.append("RECENT SESSION HISTORY:\n" + "\n".join(history_lines[-16:]))
         if frame_path is not None:
             if self.provider == "openai":
                 parts.append(f"The current desktop screenshot is attached via --image ({frame_path}).")

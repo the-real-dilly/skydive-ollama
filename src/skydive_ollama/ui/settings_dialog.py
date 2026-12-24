@@ -274,7 +274,8 @@ class SettingsDialog(QDialog):
         form.addRow("Action Speed:", self.speed_combo)
 
         self.max_steps_spin = QSpinBox(tab)
-        self.max_steps_spin.setRange(1, 500)
+        self.max_steps_spin.setRange(0, 5000)
+        self.max_steps_spin.setSpecialValueText("Unlimited")
         self.max_steps_spin.setValue(self._config.max_steps_per_task)
         form.addRow("Max Steps / Task:", self.max_steps_spin)
 

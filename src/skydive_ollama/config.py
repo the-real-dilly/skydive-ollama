@@ -251,6 +251,7 @@ class SkydiveConfig(BaseModel):
     model: str = "qwen3-vl:8b"
     ollama_keep_alive: str = "15m"
     ollama_num_predict: int = Field(default=1024, ge=128, le=4096)
+    ollama_num_ctx: int = Field(default=8192, ge=2048, le=65536)
     devin: DevinFedConfig = Field(default_factory=DevinFedConfig)
     cli: CodingCliConfig = Field(default_factory=CodingCliConfig)
     request_timeout_s: float = 90.0
@@ -260,7 +261,7 @@ class SkydiveConfig(BaseModel):
     capture_max_width: int = Field(default=1280, ge=640, le=3840)
     jpeg_quality: int = Field(default=78, ge=40, le=95)
     show_coordinate_grid: bool = True
-    max_steps_per_task: int = Field(default=60, ge=1, le=500)
+    max_steps_per_task: int = Field(default=0, ge=0, le=5000)  # 0 = unlimited
     max_actions_per_turn: int = Field(default=5, ge=1, le=10)
     keep_recent_images: int = Field(default=1, ge=1, le=6)
     provider_max_retries: int = Field(default=2, ge=0, le=5)
