@@ -92,6 +92,7 @@ class SkydiveApplication:
         self.speech = SpeechEngine(
             rate=config.voice.tts_rate,
             voice_name=config.voice.tts_voice,
+            output_device=config.voice.tts_output_device,
             on_speaking_changed=self.voice.set_suppressed,
         )
 
@@ -182,7 +183,7 @@ class SkydiveApplication:
     def _wire_signals(self) -> None:
         # Agent -> UI
         self.bridge.state_changed.connect(self._on_state_changed)
-        self.bridge.message_received.connect(self._on_message)
+        self.bridge.message_received.connect(self.panel.show_reply)
         self.bridge.log_added.connect(self.panel.append_log)
         self.bridge.annotation_added.connect(self._on_annotation_added)
         self.bridge.overlay_cleared.connect(self.overlay.clear_annotations)
@@ -361,11 +362,6 @@ class SkydiveApplication:
         self.panel.show_reply(f'Heard: "{text}"')
         self.agent.submit_instruction(text)
 
-    def _on_message(self, text: str) -> None:
-        self.panel.show_reply(text)
-        if self.config.voice.speak_replies and text.strip():
-            self.speech.speak(text, blocking=False)
-
     def _on_emergency_stop(self) -> None:
         self.speech.stop()
         self.agent.stop("Stopped")
@@ -435,6 +431,7 @@ class SkydiveApplication:
         self.config.save()
         self.agent.config = new_cfg
         self.input_monitor.safety = new_cfg.safety
+        self.speech.output_device = new_cfg.voice.tts_output_device
 
         if provider_changed:
             self.agent.stop("Switching provider")

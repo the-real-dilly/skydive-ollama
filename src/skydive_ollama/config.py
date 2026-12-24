@@ -147,7 +147,7 @@ class VoiceConfig(BaseModel):
 
     enabled: bool = True
     start_muted: bool = False
-    speak_replies: bool = True
+    tts_output_device: str = ""
     tts_rate: int = Field(default=2, ge=-5, le=5)
     tts_voice: str = ""
     preload_model: bool = True

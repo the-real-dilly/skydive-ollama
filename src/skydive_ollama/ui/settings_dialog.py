@@ -303,9 +303,21 @@ class SettingsDialog(QDialog):
         self.voice_enabled_check.setChecked(self._config.voice.enabled)
         form.addRow("Voice:", self.voice_enabled_check)
 
-        self.speak_replies_check = QCheckBox("Speak replies aloud (built-in TTS)", tab)
-        self.speak_replies_check.setChecked(self._config.voice.speak_replies)
-        form.addRow("Talk Aloud:", self.speak_replies_check)
+        from ..tts import list_output_devices
+
+        self.tts_device_combo = QComboBox(tab)
+        self.tts_device_combo.addItem("Auto (VB-Cable / Virtual Mic if installed)", "")
+        for _idx, dev_name in list_output_devices():
+            self.tts_device_combo.addItem(dev_name, dev_name)
+        idx = self.tts_device_combo.findData(self._config.voice.tts_output_device)
+        if idx >= 0:
+            self.tts_device_combo.setCurrentIndex(idx)
+        elif self._config.voice.tts_output_device:
+            self.tts_device_combo.addItem(
+                self._config.voice.tts_output_device, self._config.voice.tts_output_device
+            )
+            self.tts_device_combo.setCurrentIndex(self.tts_device_combo.count() - 1)
+        form.addRow("Discord Voice Output:", self.tts_device_combo)
 
         self.whisper_combo = QComboBox(tab)
         self.whisper_combo.setEditable(True)
@@ -495,7 +507,7 @@ class SettingsDialog(QDialog):
         cfg.custom_instructions = self.custom_instructions_edit.toPlainText().strip()
 
         cfg.voice.enabled = self.voice_enabled_check.isChecked()
-        cfg.voice.speak_replies = self.speak_replies_check.isChecked()
+        cfg.voice.tts_output_device = str(self.tts_device_combo.currentData() or "")
         cfg.voice.whisper_model = self.whisper_combo.currentText().strip() or "base.en"
         cfg.voice.vad_rms_threshold = float(self.vad_spin.value())
         cfg.voice.silence_duration_s = float(self.silence_spin.value())

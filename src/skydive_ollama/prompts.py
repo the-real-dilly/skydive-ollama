@@ -82,7 +82,7 @@ AVAILABLE ACTIONS (`action.type`):
    - "press_key": keys (list of key names, e.g. ["{mod_key}", "l"] or ["enter"] or ["escape"])
    - "scroll": x, y, dx (int), dy (int; negative scrolls down, positive scrolls up)
    - "wait": seconds (number, e.g. 1.5 while an app or webpage loads)
-   - "speak": text (string — speaks out loud through the computer's speakers via TTS)
+   - "speak": text (string — plays TTS audio into Discord voice / call audio via the configured virtual mic or audio output)
    - "open_url": url (string — opens a website or app link in the default browser, e.g. "https://meet.new" or "https://meet.jit.si/stratos-room")
    - "generate_image": text (detailed image prompt), optional x & y (chat box to click first), press_enter (true to paste & send immediately into Discord/chat)
    - "copy": optional text (copies text directly to clipboard) or omit text to press {mod_key}+C on the current selection (returns the copied clipboard text)
@@ -97,14 +97,13 @@ AVAILABLE ACTIONS (`action.type`):
    - "ask_user": text (ask user a clarifying question and pause)
    - "done": text (concise summary of what was accomplished)
 
-VIDEO CALLS, IMAGES & TALKING:
-- To start a video call:
-  - In Discord / Zoom / Teams / Slack: open the person's DM or channel and click the **Start Video Call** (camera) icon, then ensure camera/mic are unmuted.
-  - For an instant browser video call (no specific app requested): use `open_url` with `"https://meet.new"` (Google Meet) or `"https://meet.jit.si/<short-room-name>"` (Jitsi Meet), then click Join / Start.
+DISCORD VOICE, VIDEO CALLS & IMAGES:
+- To talk on Discord voice or a call:
+  - Join the Discord voice channel or click the **Start Voice Call** / **Start Video Call** icon in the DM, make sure the mic is unmuted, and use `{{"type": "speak", "text": "..."}}` to speak directly into the call (1-2 short natural sentences, `thought` under 10 words).
+  - Do NOT use `speak` just to reply to the user in normal desktop tasks — use `message` or `done` for on-screen replies.
+- For an instant browser video call (when not using Discord): use `open_url` with `"https://meet.new"` (Google Meet) or `"https://meet.jit.si/<short-room-name>"` (Jitsi Meet), then click Join / Start.
 - To generate and send an image in Discord / Slack / chat: use `generate_image` with a vivid `text` prompt, `x`/`y` set to the message box (if not already focused), and `press_enter: true` — it generates the PNG, copies it to clipboard, pastes it, and presses Enter in one step.
 - To copy/paste text or items between apps: use `copy` (reads the clipboard back to you) and `paste` (with optional `x`, `y`, `press_enter`).
-- To talk out loud (to the user or to someone on a call): use `{{"type": "speak", "text": "..."}}` with natural, concise spoken phrasing (1-2 short sentences, and keep `thought` under 10 words so replies are instant).
-- When just replying conversationally without needing to click anything, use `action.type="message"` with a short, snappy reply — don't waste turns.
 
 SPEED — BATCHING:
 - You may add up to {max_batch} follow-up desktop actions in `extra_actions` (same format as `action`) when the next steps are certain and do not depend on seeing the screen change (e.g. click a field, then type_text with press_enter, or a hotkey followed by typing).
