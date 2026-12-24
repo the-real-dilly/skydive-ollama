@@ -38,6 +38,7 @@ class AgentCallbacks:
     on_cursor_target: Callable[[int, int, str], None] = lambda x, y, label: None
     on_approval_requested: Callable[[AgentDecision, str], None] = lambda dec, reason: None
     on_error: Callable[[str], None] = lambda err: None
+    on_debug_hud: Callable[[list, list, str], None] = lambda boxes, masks, text: None
 
 
 @dataclass
@@ -414,21 +415,37 @@ class SkydiveAgent:
 
                 self._set_state("watching", f"{_step_label(steps + 1)} · Watching...")
                 t_cap0 = time.perf_counter()
+                win_bounds = None
+                if self.config.locked_window:
+                    from .window_lock import find_window_bounds
+
+                    found_win = find_window_bounds(self.config.locked_window)
+                    if found_win is not None:
+                        win_bounds = found_win[1]
                 mask_rects = None
                 if self.config.safety.mask_password_fields and hasattr(self.capturer, "list_monitors"):
                     from .uia import collect_password_rects
 
-                    mons = self.capturer.list_monitors()
-                    if mons:
-                        idx_m = max(0, min(len(mons) - 1, self.config.monitor_index - 1))
-                        mask_rects = collect_password_rects(mons[idx_m]) or None
+                    target_mon = win_bounds
+                    if target_mon is None:
+                        mons = self.capturer.list_monitors()
+                        if mons:
+                            idx_m = max(0, min(len(mons) - 1, self.config.monitor_index - 1))
+                            target_mon = mons[idx_m]
+                    if target_mon is not None:
+                        mask_rects = collect_password_rects(target_mon) or None
+                extra_cap: dict[str, Any] = {}
+                if mask_rects:
+                    extra_cap["mask_rects"] = mask_rects
+                if win_bounds is not None:
+                    extra_cap["window_bounds"] = win_bounds
                 frame = self.capturer.capture(
                     monitor_index=self.config.monitor_index,
                     max_width=self.config.capture_max_width,
                     show_grid=self.config.show_coordinate_grid,
                     last_click=self._last_click,
                     jpeg_quality=self.config.jpeg_quality,
-                    **({"mask_rects": mask_rects} if mask_rects else {}),
+                    **extra_cap,
                 )
                 capture_ms = (time.perf_counter() - t_cap0) * 1000.0
 
@@ -451,6 +468,8 @@ class SkydiveAgent:
 
                 if frame.active_window:
                     turn_prompt = f"Active window: {frame.active_window}\n{turn_prompt}"
+                if self.config.locked_window and win_bounds is not None:
+                    turn_prompt = f"Locked target window: {self.config.locked_window}\n{turn_prompt}"
                 progress_txt = (
                     f"Progress: Step {steps + 1} (unlimited)"
                     if unlimited
@@ -459,9 +478,11 @@ class SkydiveAgent:
                 turn_prompt = f"{progress_txt}\n{turn_prompt}"
 
                 t_uia0 = time.perf_counter()
-                from .uia import collect_ui_elements
+                from .uia import collect_ui_elements_and_boxes
 
-                ui_controls = collect_ui_elements(frame.monitor, max_elements=24, timeout_s=0.45)
+                ui_controls, ui_boxes = collect_ui_elements_and_boxes(
+                    frame.monitor, max_elements=24, timeout_s=0.45
+                )
                 uia_ms = (time.perf_counter() - t_uia0) * 1000.0
                 if ui_controls:
                     turn_prompt += "\n\nVisible UI controls (exact 0-1000 centers):\n" + "\n".join(
@@ -568,6 +589,11 @@ class SkydiveAgent:
                     )
                     if snap_dir is not None:
                         self.callbacks.on_log(f"[Debug] snapshot -> {snap_dir}")
+                    hud_line = (
+                        f"DBG Step {steps + 1} | cap={capture_ms:.0f}ms uia={uia_ms:.0f}ms "
+                        f"llm={inference_ms:.0f}ms | UIA={len(ui_boxes)} | {decision.action.short_description()}"
+                    )
+                    self.callbacks.on_debug_hud(ui_boxes, list(mask_rects or []), hud_line)
 
                 if not verdict.allowed:
                     last_action_outcome = verdict.reason

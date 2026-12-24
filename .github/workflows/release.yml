@@ -5,7 +5,7 @@ on:
 permissions:
   contents: write
 jobs:
-  build:
+  build-wheel:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,3 +17,23 @@ jobs:
         with:
           files: dist/*.whl
           generate_release_notes: true
+
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies & PyInstaller
+        run: |
+          pip install --upgrade pip
+          pip install . pyinstaller
+      - name: Build STRATOS.exe
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; from skydive_ollama.desktop_app import write_ico; write_ico(Path('stratos.ico'))"
+          pyinstaller --noconfirm --onefile --windowed --name STRATOS --icon stratos.ico --add-data "src/skydive_ollama/assets;skydive_ollama/assets" src/skydive_ollama/cli.py
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/STRATOS.exe

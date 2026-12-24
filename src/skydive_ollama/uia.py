@@ -37,7 +37,7 @@ for ($i = 0; $i -lt $els.Count -and $out.Count -lt 32; $i++) {
     if (-not $name) { continue }
     $r = $e.Current.BoundingRectangle
     if ($r.Width -lt 4 -or $r.Height -lt 4 -or [double]::IsInfinity($r.X)) { continue }
-    $out += @{ t = $ct; n = $name.Substring(0, [Math]::Min(48, $name.Length)); x = [int]($r.X + $r.Width / 2); y = [int]($r.Y + $r.Height / 2) }
+    $out += @{ t = $ct; n = $name.Substring(0, [Math]::Min(48, $name.Length)); x = [int]($r.X + $r.Width / 2); y = [int]($r.Y + $r.Height / 2); rx = [int]$r.X; ry = [int]$r.Y; rw = [int]$r.Width; rh = [int]$r.Height }
 }
 $out | ConvertTo-Json -Compress
 """
@@ -80,8 +80,18 @@ def collect_ui_elements(
     timeout_s: float = 0.45,
 ) -> list[str]:
     """Return interactive UI elements in the focused window with 0-1000 coords (Windows only)."""
+    lines, _boxes = collect_ui_elements_and_boxes(monitor, max_elements=max_elements, timeout_s=timeout_s)
+    return lines
+
+
+def collect_ui_elements_and_boxes(
+    monitor: MonitorBounds,
+    max_elements: int = 24,
+    timeout_s: float = 0.45,
+) -> tuple[list[str], list[tuple[int, int, int, int, str]]]:
+    """Return (text_labels, normalized_boxes[(nx, ny, nw, nh, label)]) for UIA controls."""
     if platform.system() != "Windows":
-        return []
+        return [], []
     try:
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", _PS_UIA_SCRIPT],
@@ -94,13 +104,29 @@ def collect_ui_elements(
         )
         raw = proc.stdout.strip()
         if not raw:
-            return []
+            return [], []
         parsed = json.loads(raw)
         items = [parsed] if isinstance(parsed, dict) else parsed if isinstance(parsed, list) else []
-        return _norm_elements(items, monitor, max_elements)
+        lines = _norm_elements(items, monitor, max_elements)
+        boxes: list[tuple[int, int, int, int, str]] = []
+        for it in items[:max_elements]:
+            try:
+                rx = int(it.get("rx", it["x"]))
+                ry = int(it.get("ry", it["y"]))
+                rw = max(8, int(it.get("rw", 40)))
+                rh = max(8, int(it.get("rh", 20)))
+                nx = max(0, min(1000, int(round(((rx - monitor.left) / monitor.width) * 1000))))
+                ny = max(0, min(1000, int(round(((ry - monitor.top) / monitor.height) * 1000))))
+                nw = max(4, min(1000 - nx, int(round((rw / monitor.width) * 1000))))
+                nh = max(4, min(1000 - ny, int(round((rh / monitor.height) * 1000))))
+                lbl = f"{it.get('t', '')}: {it.get('n', '')}".strip(": ")[:28]
+                boxes.append((nx, ny, nw, nh, lbl))
+            except Exception:
+                continue
+        return lines, boxes
     except Exception as exc:
         logger.debug("UIA element scan skipped: %s", exc)
-        return []
+        return [], []
 
 
 _PS_PW_SCRIPT = r"""

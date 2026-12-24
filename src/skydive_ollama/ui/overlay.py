@@ -145,6 +145,9 @@ class ScreenOverlayWindow(QWidget):
         self._annotations: list[OverlayAnnotation] = []
         self._note_widgets: dict[str, DismissibleNoteCard] = {}
         self._ripples: list[_CursorRipple] = []
+        self._debug_boxes: list[tuple[int, int, int, int, str]] = []
+        self._debug_masks: list[tuple[int, int, int, int]] = []
+        self._debug_hud_text: str = ""
         self._agent_state: str = "idle"
         self._phase: float = 0.0
 
@@ -260,6 +263,23 @@ class ScreenOverlayWindow(QWidget):
         ly = (max(0, min(1000, ny)) / 1000.0) * self.height()
         return lx, ly
 
+    def set_debug_hud(
+        self,
+        boxes: list[tuple[int, int, int, int, str]],
+        masks: list[tuple[int, int, int, int]],
+        hud_text: str,
+    ) -> None:
+        self._debug_boxes = list(boxes)
+        self._debug_masks = list(masks)
+        self._debug_hud_text = hud_text
+        self.update()
+
+    def clear_debug_hud(self) -> None:
+        self._debug_boxes.clear()
+        self._debug_masks.clear()
+        self._debug_hud_text = ""
+        self.update()
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -279,17 +299,66 @@ class ScreenOverlayWindow(QWidget):
                     14.0,
                 )
 
-        # 2. Teaching overlay annotations (pointers and highlights)
+        # 2. Live Visual Debug HUD (UIA boxes, password masks, latency pill)
+        if self._debug_boxes or self._debug_masks or self._debug_hud_text:
+            self._draw_debug_hud(painter)
+
+        # 3. Teaching overlay annotations (pointers and highlights)
         for ann in self._annotations:
             if ann.kind == "point":
                 self._draw_pointer(painter, ann)
             elif ann.kind == "highlight":
                 self._draw_highlight(painter, ann)
 
-        # 3. Animated cursor ripples when Skydive clicks/moves
+        # 4. Animated cursor ripples when Skydive clicks/moves
         now = time.monotonic()
         for ripple in self._ripples:
             self._draw_ripple(painter, ripple, now)
+
+    def _draw_debug_hud(self, painter: QPainter) -> None:
+        from PySide6.QtGui import QFont
+
+        font = QFont("Consolas", 9)
+        painter.setFont(font)
+
+        # UIA control bounding boxes (cyan)
+        for nx, ny, nw, nh, label in self._debug_boxes:
+            x0, y0 = self._norm_to_local(nx, ny)
+            w = (nw / 1000.0) * self.width()
+            h = (nh / 1000.0) * self.height()
+            painter.setPen(QPen(QColor(56, 189, 248, 190), 1.4))
+            painter.setBrush(QColor(56, 189, 248, 22))
+            painter.drawRect(QRectF(x0, y0, w, h))
+            if label:
+                painter.setPen(QColor(186, 230, 253, 230))
+                painter.drawText(int(x0) + 3, max(12, int(y0) - 2), label)
+
+        # Password redaction zones (red dashed)
+        for nx, ny, nw, nh in self._debug_masks:
+            x0, y0 = self._norm_to_local(nx, ny)
+            w = (nw / 1000.0) * self.width()
+            h = (nh / 1000.0) * self.height()
+            pen = QPen(QColor(244, 63, 94, 220), 2.0, Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.setBrush(QColor(244, 63, 94, 45))
+            painter.drawRect(QRectF(x0, y0, w, h))
+            painter.setPen(QColor(254, 205, 211))
+            painter.drawText(int(x0) + 4, int(y0) + 14, "REDACTED")
+
+        # Compact latency HUD pill (top-left)
+        if self._debug_hud_text:
+            rect = QRectF(14, 14, min(620, max(240, len(self._debug_hud_text) * 7 + 24)), 28)
+            path = QPainterPath()
+            path.addRoundedRect(rect, 8.0, 8.0)
+            painter.fillPath(path, QColor(11, 18, 32, 220))
+            painter.setPen(QPen(QColor(245, 158, 11, 210), 1.2))
+            painter.drawPath(path)
+            painter.setPen(QColor(254, 243, 199))
+            painter.drawText(
+                rect.adjusted(10, 0, -10, 0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                self._debug_hud_text,
+            )
 
     def _draw_pointer(self, painter: QPainter, ann: OverlayAnnotation) -> None:
         px, py = self._norm_to_local(ann.x, ann.y)

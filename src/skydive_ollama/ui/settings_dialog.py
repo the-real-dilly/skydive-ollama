@@ -92,6 +92,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._build_voice_tab(), "Voice")
         tabs.addTab(self._build_safety_tab(), "Safety & Privacy")
         tabs.addTab(self._build_appearance_tab(), "Appearance")
+        tabs.addTab(self._build_macros_schedules_tab(), "Macros & Schedules")
         tabs.addTab(self._build_memory_updates_tab(), "Memory & Updates")
         layout.addWidget(tabs)
 
@@ -153,6 +154,19 @@ class SettingsDialog(QDialog):
         if idx >= 0:
             self.monitor_combo.setCurrentIndex(idx)
         screen_form.addRow("Target Monitor:", self.monitor_combo)
+
+        from ..window_lock import list_open_windows
+
+        self.locked_window_combo = QComboBox(tab)
+        self.locked_window_combo.setEditable(True)
+        self.locked_window_combo.addItem("", "")
+        for title, _b in list_open_windows()[:25]:
+            self.locked_window_combo.addItem(title, title)
+        self.locked_window_combo.setEditText(self._config.locked_window)
+        self.locked_window_combo.lineEdit().setPlaceholderText(
+            "Leave empty for full monitor (or type e.g. 'Discord' to lock to one window)"
+        )
+        screen_form.addRow("Window Lock:", self.locked_window_combo)
 
         self.grid_check = QCheckBox(
             "Overlay 0-1000 coordinate grid on images sent to the model (improves click accuracy)",
@@ -345,6 +359,14 @@ class SettingsDialog(QDialog):
         voice_row.addWidget(self.tts_voice_combo, stretch=1)
         voice_row.addWidget(preview_btn)
         form.addRow("Speaking Voice:", voice_row)
+
+        self.elevenlabs_key_edit = QLineEdit(tab)
+        self.elevenlabs_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.elevenlabs_key_edit.setPlaceholderText(
+            "Optional — only needed for ElevenLabs studio voices (or set ELEVENLABS_API_KEY)"
+        )
+        self.elevenlabs_key_edit.setText(self._config.voice.elevenlabs_api_key)
+        form.addRow("ElevenLabs Key:", self.elevenlabs_key_edit)
 
         self.tts_device_combo = QComboBox(tab)
         self.tts_device_combo.addItem("Auto (VB-Cable / Virtual Mic if installed)", "")
@@ -553,6 +575,7 @@ class SettingsDialog(QDialog):
             cfg.cli.config_path = cli_cfg_path
 
         cfg.monitor_index = int(self.monitor_combo.currentData() or 1)
+        cfg.locked_window = self.locked_window_combo.currentText().strip()
         cfg.show_coordinate_grid = self.grid_check.isChecked()
         cfg.capture_max_width = int(self.capture_width_spin.value())
 
@@ -566,11 +589,48 @@ class SettingsDialog(QDialog):
         cfg.voice.wake_word_enabled = self.wake_word_check.isChecked()
         cfg.voice.discord_call_mode = self.discord_call_check.isChecked()
         cfg.voice.tts_voice = str(self.tts_voice_combo.currentData() or "")
+        cfg.voice.elevenlabs_api_key = self.elevenlabs_key_edit.text().strip()
         cfg.voice.tts_output_device = str(self.tts_device_combo.currentData() or "")
         cfg.voice.input_device_name = str(self.input_device_combo.currentData() or "")
         cfg.voice.whisper_model = self.whisper_combo.currentText().strip() or "base.en"
         cfg.voice.vad_rms_threshold = float(self.vad_spin.value())
         cfg.voice.silence_duration_s = float(self.silence_spin.value())
+
+        # Parse edited quick macros ("Label | Prompt")
+        macros: list[dict[str, str]] = []
+        for line in self.macros_edit.toPlainText().splitlines():
+            if "|" in line:
+                lbl, prm = line.split("|", 1)
+                if lbl.strip() and prm.strip():
+                    macros.append({"label": lbl.strip(), "prompt": prm.strip()})
+        cfg.quick_macros = macros
+
+        # Parse scheduled automations ("Name | 15m or 09:00 | Prompt")
+        from ..config import ScheduledTask
+
+        scheds: list[ScheduledTask] = []
+        for line in self.schedules_edit.toPlainText().splitlines():
+            parts = [p.strip() for p in line.split("|", 2)]
+            if len(parts) == 3 and parts[0] and parts[2]:
+                timing = parts[1].lower()
+                interval_m = 0
+                daily_t = ""
+                if ":" in timing:
+                    daily_t = timing
+                else:
+                    digits = "".join(ch for ch in timing if ch.isdigit())
+                    if digits:
+                        interval_m = max(1, min(1440, int(digits)))
+                if interval_m > 0 or daily_t:
+                    scheds.append(
+                        ScheduledTask(
+                            name=parts[0],
+                            interval_minutes=interval_m,
+                            daily_time=daily_t,
+                            prompt=parts[2],
+                        )
+                    )
+        cfg.scheduled_tasks = scheds
 
         cfg.safety.confirm_risky_actions = self.confirm_risky_check.isChecked()
         cfg.safety.pause_on_human_input = self.human_takeover_check.isChecked()
@@ -629,6 +689,37 @@ class SettingsDialog(QDialog):
             output_device="",
         )
         eng.speak("Hey there, I'm Stratos — ready when you are.", blocking=False)
+
+    def _build_macros_schedules_tab(self) -> QWidget:
+        tab = QWidget(self)
+        form = QFormLayout(tab)
+
+        self.macros_edit = QTextEdit(tab)
+        self.macros_edit.setPlaceholderText("One macro per line: Label | Prompt")
+        self.macros_edit.setPlainText(
+            "\n".join(
+                f"{m.get('label', '')} | {m.get('prompt', '')}"
+                for m in self._config.quick_macros
+                if m.get("label") and m.get("prompt")
+            )
+        )
+        self.macros_edit.setFixedHeight(130)
+        form.addRow("Quick Macros:", self.macros_edit)
+
+        self.schedules_edit = QTextEdit(tab)
+        self.schedules_edit.setPlaceholderText(
+            "One schedule per line: Name | 15m (or 09:00) | Prompt\n"
+            "Example: Morning Check | 09:00 | Open Edge and check my messages"
+        )
+        sched_lines = []
+        for t in self._config.scheduled_tasks:
+            when = t.daily_time if t.daily_time else f"{t.interval_minutes}m"
+            sched_lines.append(f"{t.name} | {when} | {t.prompt}")
+        self.schedules_edit.setPlainText("\n".join(sched_lines))
+        self.schedules_edit.setFixedHeight(130)
+        form.addRow("Scheduled Tasks:", self.schedules_edit)
+
+        return tab
 
     def _build_memory_updates_tab(self) -> QWidget:
         from .. import __version__

@@ -44,6 +44,7 @@ class _UiBridge(QObject):
     toggle_panel = Signal()
     toggle_mic = Signal()
     update_available = Signal(str, bool)
+    debug_hud_updated = Signal(object, object, str)
 
 
 def _make_tray_icon(accent_hex: str = "#38bdf8") -> QIcon:
@@ -97,6 +98,8 @@ class SkydiveApplication:
             voice_name=config.voice.tts_voice,
             pitch=config.voice.tts_pitch,
             output_device=config.voice.tts_output_device,
+            provider=config.voice.tts_provider,
+            elevenlabs_api_key=config.voice.elevenlabs_api_key,
             on_speaking_changed=self.voice.set_suppressed,
         )
 
@@ -123,6 +126,18 @@ class SkydiveApplication:
                     dec.action.short_description(), reason
                 ),
                 on_error=lambda err: self.bridge.error_received.emit(err),
+                on_debug_hud=lambda b, m, t: self.bridge.debug_hud_updated.emit(b, m, t),
+            ),
+        )
+
+        from .scheduler import TaskScheduler
+
+        self.scheduler = TaskScheduler(
+            get_tasks=lambda: self.config.scheduled_tasks,
+            is_busy=lambda: self.agent.is_running,
+            on_trigger=lambda task: (
+                self.bridge.log_added.emit(f"[Schedule] Running '{task.name}': {task.prompt}"),
+                self.agent.submit_instruction(task.prompt),
             ),
         )
 
@@ -222,6 +237,7 @@ class SkydiveApplication:
         self.panel.update_install_requested.connect(self._install_pending_update)
         self.panel.debug_toggled.connect(self._on_debug_toggled)
         self.bridge.update_available.connect(self.panel.show_update_banner)
+        self.bridge.debug_hud_updated.connect(self.overlay.set_debug_hud)
         self.overlay.annotations_changed.connect(self.panel.set_annotation_count)
         self._pending_update_info = None
         self._update_installed = False
@@ -260,6 +276,8 @@ class SkydiveApplication:
 
         if self.config.updates.enabled and self.config.updates.check_on_startup:
             self._check_updates_async()
+
+        self.scheduler.start()
 
         voice_ok, voice_msg = self.voice.start()
         self.panel.append_log(f"[Voice] {voice_msg}")
@@ -348,6 +366,7 @@ class SkydiveApplication:
         threading.Thread(target=work, daemon=True, name="stratos-update-install").start()
 
     def shutdown(self) -> None:
+        self.scheduler.stop()
         self.speech.stop()
         self.agent.stop("Shutting down")
         self.voice.stop()
@@ -463,6 +482,7 @@ class SkydiveApplication:
                 f"[Debug] Advanced Debug Mode ON — saving step snapshots to {default_debug_root()}"
             )
         else:
+            self.overlay.clear_debug_hud()
             self.panel.append_log("[Debug] Advanced Debug Mode OFF.")
 
     def _toggle_mic(self) -> None:

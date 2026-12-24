@@ -20,13 +20,20 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 NEURAL_VOICE_PRESETS: list[tuple[str, str]] = [
-    ("en-US-AvaMultilingualNeural", "Ava — Smooth & alluring (US, default)"),
-    ("en-US-EmmaMultilingualNeural", "Emma — Warm & velvety (US)"),
-    ("en-GB-SoniaNeural", "Sonia — Sultry British (UK)"),
-    ("en-US-JennyNeural", "Jenny — Soft & natural (US)"),
-    ("en-US-AndrewMultilingualNeural", "Andrew — Deep & smooth (US)"),
-    ("en-GB-RyanNeural", "Ryan — Smooth British (UK)"),
-    ("en-US-BrianMultilingualNeural", "Brian — Warm baritone (US)"),
+    ("en-US-AvaMultilingualNeural", "Ava — Smooth & alluring (Edge Neural, default)"),
+    ("en-US-EmmaMultilingualNeural", "Emma — Warm & velvety (Edge Neural)"),
+    ("en-GB-SoniaNeural", "Sonia — Sultry British (Edge Neural)"),
+    ("en-US-JennyNeural", "Jenny — Soft & natural (Edge Neural)"),
+    ("en-US-AndrewMultilingualNeural", "Andrew — Deep & smooth (Edge Neural)"),
+    ("en-GB-RyanNeural", "Ryan — Smooth British (Edge Neural)"),
+    ("en-US-BrianMultilingualNeural", "Brian — Warm baritone (Edge Neural)"),
+    ("21m00Tcm4TlvDq8ikWAM", "Rachel — Studio warm (ElevenLabs)"),
+    ("EXAVITQu4vr4xnSDxMaL", "Bella — Soft & sultry (ElevenLabs)"),
+    ("XB0fDUnXU5powFXDhCwa", "Charlotte — Smooth & seductive (ElevenLabs)"),
+    ("TxGEqnHWrfWFTfGW9XjX", "Josh — Deep & smooth (ElevenLabs)"),
+    ("af_bella", "Bella — Local offline neural (Kokoro)"),
+    ("af_heart", "Heart — Warm local neural (Kokoro)"),
+    ("bf_emma", "Emma — British local neural (Kokoro)"),
     ("", "System Offline Voice (Windows SAPI / macOS say)"),
 ]
 
@@ -146,17 +153,22 @@ class SpeechEngine:
         voice_name: str = "en-US-AvaMultilingualNeural",
         pitch: str = "-3Hz",
         output_device: str = "",
+        provider: str = "edge",
+        elevenlabs_api_key: str = "",
         on_speaking_changed: Callable[[bool], None] | None = None,
     ) -> None:
         self.rate = max(-5, min(5, int(rate)))
         self.voice_name = voice_name.strip()
         self.pitch = pitch.strip() or "-3Hz"
         self.output_device = output_device.strip()
+        self.provider = provider.strip().lower() or "edge"
+        self.elevenlabs_api_key = elevenlabs_api_key.strip()
         self._on_speaking_changed = on_speaking_changed
         self._lock = threading.Lock()
         self._speak_lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._win_worker: subprocess.Popen[str] | None = None
+        self._kokoro_pipe: object | None = None
         self._speaking = False
 
     @property
@@ -169,10 +181,76 @@ class SpeechEngine:
             with self._lock:
                 self._ensure_win_worker_unlocked()
 
-    def _synthesize_neural(self, text: str) -> tuple[np.ndarray, int] | None:
-        """Synthesize smooth neural speech via Edge-TTS and decode to PCM in memory."""
-        if not self.voice_name or "Neural" not in self.voice_name:
+    def _synthesize_elevenlabs(self, text: str) -> tuple[np.ndarray, int] | None:
+        """Synthesize ultra-realistic speech via ElevenLabs REST API and decode MP3 to PCM."""
+        api_key = self.elevenlabs_api_key or os.environ.get("ELEVENLABS_API_KEY", "").strip()
+        if not api_key:
             return None
+        voice_id = self.voice_name
+        if not voice_id or "Neural" in voice_id or "_" in voice_id:
+            voice_id = "EXAVITQu4vr4xnSDxMaL"  # Bella default
+        try:
+            import httpx
+
+            resp = httpx.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                headers={
+                    "xi-api-key": api_key,
+                    "Accept": "audio/mpeg",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "text": text,
+                    "model_id": "eleven_turbo_v2_5",
+                    "voice_settings": {"stability": 0.45, "similarity_boost": 0.78},
+                },
+                timeout=20.0,
+            )
+            if resp.status_code != 200 or not resp.content:
+                logger.debug("ElevenLabs TTS returned %d", resp.status_code)
+                return None
+            return _decode_mp3_to_pcm(resp.content)
+        except Exception as exc:
+            logger.debug("ElevenLabs TTS failed (falling back): %s", exc)
+            return None
+
+    def _synthesize_kokoro(self, text: str) -> tuple[np.ndarray, int] | None:
+        """Synthesize zero-network-lag local neural speech via Kokoro if installed."""
+        voice = self.voice_name if "_" in self.voice_name else "af_bella"
+        try:
+            from kokoro import KPipeline  # type: ignore[import-not-found]
+
+            if self._kokoro_pipe is None:
+                lang = "b" if voice.startswith("b") else "a"
+                self._kokoro_pipe = KPipeline(lang_code=lang)
+            chunks = [audio for _gs, _ps, audio in self._kokoro_pipe(text, voice=voice, speed=1.05)]
+            if not chunks:
+                return None
+            arr = np.concatenate([np.asarray(c, dtype=np.float32) for c in chunks])
+            return arr, 24000
+        except Exception as exc:
+            logger.debug("Local Kokoro TTS unavailable: %s", exc)
+            return None
+
+    def _synthesize_neural(self, text: str) -> tuple[np.ndarray, int] | None:
+        """Synthesize neural speech using ElevenLabs, local Kokoro, or free Edge-TTS."""
+        if self.provider == "system":
+            return None
+        if self.provider == "elevenlabs" or (
+            self.voice_name
+            and "Neural" not in self.voice_name
+            and "_" not in self.voice_name
+            and len(self.voice_name) >= 16
+        ):
+            pcm = self._synthesize_elevenlabs(text)
+            if pcm is not None:
+                return pcm
+        if self.provider == "kokoro" or "_" in self.voice_name:
+            pcm = self._synthesize_kokoro(text)
+            if pcm is not None:
+                return pcm
+
+        voice = self.voice_name if (self.voice_name and "Neural" in self.voice_name) else "en-US-AvaMultilingualNeural"
         try:
             import edge_tts
         except ImportError:
@@ -183,7 +261,7 @@ class SpeechEngine:
 
         async def _fetch() -> bytes:
             comm = edge_tts.Communicate(
-                text, voice=self.voice_name, rate=rate_str, pitch=self.pitch
+                text, voice=voice, rate=rate_str, pitch=self.pitch
             )
             buf = bytearray()
             async for chunk in comm.stream():

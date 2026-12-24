@@ -178,6 +178,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--install-app", action="store_true", help="Install desktop launcher / menu entry")
     parser.add_argument("--uninstall-app", action="store_true", help="Remove desktop launcher")
     parser.add_argument(
+        "--window",
+        help="Lock STRATOS capture and clicks to a single window title substring (e.g. 'Discord' or 'Edge')",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="Enable Advanced Debug Mode (verbose logs + per-step screenshots/prompts/JSON snapshots)",
@@ -198,6 +202,8 @@ def main(argv: list[str] | None = None) -> int:
     config = SkydiveConfig.load()
     if args.debug:
         config.debug_mode = True
+    if args.window is not None:
+        config.locked_window = args.window.strip()
     if args.provider:
         config.provider = args.provider
     if args.url:

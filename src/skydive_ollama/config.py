@@ -153,10 +153,12 @@ class VoiceConfig(BaseModel):
     wake_word_enabled: bool = False
     wake_words: list[str] = Field(default_factory=lambda: ["hey stratos", "ok stratos", "stratos"])
     discord_call_mode: bool = False
+    tts_provider: Literal["edge", "elevenlabs", "kokoro", "system"] = "edge"
     tts_output_device: str = ""
     tts_rate: int = Field(default=2, ge=-5, le=5)
     tts_voice: str = "en-US-AvaMultilingualNeural"
     tts_pitch: str = "-3Hz"
+    elevenlabs_api_key: str = ""
     preload_model: bool = True
     whisper_model: str = "base.en"
     device: str = "auto"
@@ -263,6 +265,16 @@ class HttpApiConfig(BaseModel):
     model: str = ""
 
 
+class ScheduledTask(BaseModel):
+    """A recurring or daily scheduled automation prompt."""
+
+    name: str
+    prompt: str
+    interval_minutes: int = Field(default=0, ge=0, le=1440)
+    daily_time: str = ""  # Optional "HH:MM" (24-hour local time)
+    enabled: bool = True
+
+
 class SkydiveConfig(BaseModel):
     """Top-level configuration for Dilly AI 2.0 — STRATOS."""
 
@@ -279,6 +291,7 @@ class SkydiveConfig(BaseModel):
     mode: AgentMode = "auto"
     action_speed: ActionSpeed = "balanced"
     monitor_index: int = 1
+    locked_window: str = ""  # Optional window title substring to lock capture & clicks to one app
     capture_max_width: int = Field(default=1280, ge=640, le=3840)
     jpeg_quality: int = Field(default=78, ge=40, le=95)
     show_coordinate_grid: bool = True
@@ -296,6 +309,7 @@ class SkydiveConfig(BaseModel):
             {"label": "Summarize", "prompt": "Summarize what is currently on my screen in 3 concise bullet points."},
         ]
     )
+    scheduled_tasks: list[ScheduledTask] = Field(default_factory=list)
     toggle_hotkey: str = "ctrl+space"
     mic_hotkey: str = "cmd+d" if platform.system() == "Darwin" else "ctrl+d"
     voice: VoiceConfig = Field(default_factory=VoiceConfig)

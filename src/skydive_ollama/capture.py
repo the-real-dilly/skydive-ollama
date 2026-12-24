@@ -240,9 +240,15 @@ class ScreenCapturer:
         last_click: tuple[int, int] | None = None,
         jpeg_quality: int = 78,
         mask_rects: list[tuple[int, int, int, int]] | None = None,
+        window_bounds: MonitorBounds | None = None,
     ) -> CapturedFrame:
         image, bounds = self.backend.grab_monitor(monitor_index)
         active_window = self.window_title_fn() or ""
+
+        if window_bounds is not None:
+            from .window_lock import crop_to_window
+
+            image, bounds = crop_to_window(image, bounds, window_bounds)
 
         working = image
         if working.width > max_width:
