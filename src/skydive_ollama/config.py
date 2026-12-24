@@ -306,6 +306,8 @@ class SkydiveConfig(BaseModel):
         default_factory=lambda: [
             {"label": "Watch & Reply", "prompt": "Watch this chat screen and reply automatically whenever a new message arrives."},
             {"label": "Video Call", "prompt": "Start a video call and greet them on voice."},
+            {"label": "Translate", "prompt": "Translate any foreign-language text visible on my screen into clear English."},
+            {"label": "Explain Error", "prompt": "Read any error message on my screen and explain the exact fix step by step."},
             {"label": "Summarize", "prompt": "Summarize what is currently on my screen in 3 concise bullet points."},
         ]
     )

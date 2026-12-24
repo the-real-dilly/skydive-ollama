@@ -493,6 +493,12 @@ class SkydiveAgent:
                     mem_lines = "\n".join(f"- {n}" for n in self._conversation_notes[-18:])
                     turn_prompt += f"\n\nConversation memory (earlier in this session):\n{mem_lines}"
 
+                from .skills import format_matched_skills
+
+                skill_block = format_matched_skills(current_goal)
+                if skill_block:
+                    turn_prompt += skill_block
+
                 if self._completed_steps:
                     digest = "\n".join(self._completed_steps[-20:])
                     turn_prompt += (

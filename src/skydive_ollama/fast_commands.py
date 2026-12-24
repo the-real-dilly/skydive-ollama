@@ -78,10 +78,46 @@ def parse_instant_command(
         "mute": ("Toggle mute", ["volumemute"]),
         "volume up": ("Volume up", ["volumeup"]),
         "volume down": ("Volume down", ["volumedown"]),
+        "play": ("Play / Pause media", ["playpause"]),
+        "pause music": ("Play / Pause media", ["playpause"]),
+        "resume music": ("Play / Pause media", ["playpause"]),
+        "play pause": ("Play / Pause media", ["playpause"]),
+        "next song": ("Next track", ["nexttrack"]),
+        "skip song": ("Next track", ["nexttrack"]),
+        "next track": ("Next track", ["nexttrack"]),
+        "previous song": ("Previous track", ["prevtrack"]),
+        "prev track": ("Previous track", ["prevtrack"]),
+        "minimize all": ("Show desktop", ["win", "d"] if mod == "ctrl" else ["cmd", "f3"]),
+        "show desktop": ("Show desktop", ["win", "d"] if mod == "ctrl" else ["cmd", "f3"]),
     }
     if low in simple_keys:
         label, keys = simple_keys[low]
         return _make(label, ActionSpec(type="press_key", keys=keys))
+
+    if low in ("take screenshot", "take a screenshot", "screenshot"):
+        return _make("Saving screenshot", ActionSpec(type="save_screenshot"))
+
+    if low in ("lock pc", "lock screen", "lock computer"):
+        if platform.system() == "Windows":
+            return _make(
+                "Locking PC",
+                ActionSpec(type="run_command", text="rundll32.exe user32.dll,LockWorkStation"),
+                risk="risky",
+            )
+
+    # Instant reminder: "remind me in 10 minutes to check the oven" / "set timer for 30 seconds"
+    m_rem = re.match(
+        r"^(?:remind me|set (?:a )?timer(?: for)?)\s+(?:in\s+)?(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)(?:\s+(?:to|for)\s+(.+))?$",
+        text,
+        re.IGNORECASE,
+    )
+    if m_rem:
+        qty = int(m_rem.group(1))
+        unit = m_rem.group(2).lower()
+        msg = (m_rem.group(3) or "Timer finished!").strip()
+        mult = 3600 if unit.startswith("h") else 60 if unit.startswith("m") else 1
+        secs = max(1, min(86400, qty * mult))
+        return _make(f"Reminder set: {msg}", ActionSpec(type="set_timer", seconds=float(secs), text=msg))
 
     if low == "copy":
         return _make("Copying selection", ActionSpec(type="copy"))

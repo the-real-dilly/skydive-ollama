@@ -574,4 +574,69 @@ class DesktopExecutor:
             except Exception as exc:
                 return f"Failed to list {target}: {exc}", None
 
+        if t == "web_search":
+            from .web_search import format_search_results, search_web
+
+            query = (action.text or "").strip()
+            if not query:
+                return "No query provided for web_search.", None
+            try:
+                results = search_web(query, max_results=5)
+                return format_search_results(query, results), None
+            except Exception as exc:
+                return f"Web search failed: {exc}", None
+
+        if t == "notify":
+            from .notifications import send_notification
+
+            msg = (action.text or "").strip()
+            title = (action.label or "STRATOS").strip()
+            if not msg:
+                return "No message provided for notify.", None
+            ok = send_notification(title, msg)
+            return f'Sent notification "{title}: {msg[:80]}"' if ok else "Notification unavailable.", None
+
+        if t == "set_timer":
+            from .notifications import schedule_reminder
+
+            msg = (action.text or "Timer finished!").strip()
+            title = (action.label or "STRATOS Reminder").strip()
+            secs = max(1.0, float(action.seconds))
+            schedule_reminder(secs, msg, title=title)
+            mins = secs / 60.0
+            when = f"{mins:.1f} min" if secs >= 60 else f"{secs:.0f}s"
+            return f'Reminder set for {when}: "{msg}"', None
+
+        if t == "save_screenshot":
+            from pathlib import Path
+
+            from .capture import ScreenCapturer
+            from .image_gen import copy_image_to_clipboard
+
+            desktop = Path.home() / "Desktop"
+            out_dir = desktop if desktop.exists() else Path.home()
+            out_path = out_dir / f"STRATOS_{int(time.time())}.png"
+            try:
+                frame = ScreenCapturer().capture(
+                    monitor_index=monitor.index or 1,
+                    max_width=3840,
+                    show_grid=False,
+                )
+                frame.image.save(out_path, format="PNG")
+                copied = copy_image_to_clipboard(out_path)
+                extra = " and copied to clipboard" if copied else ""
+                return f"Saved screenshot to {out_path}{extra}.", None
+            except Exception as exc:
+                return f"Screenshot failed: {exc}", None
+
+        if t == "save_skill":
+            from .skills import save_skill_playbook
+
+            name = (action.label or action.path or "custom_skill").strip()
+            content = (action.text or "").strip()
+            if not content:
+                return "No playbook content provided for save_skill.", None
+            saved = save_skill_playbook(name, content)
+            return f"Saved custom skill playbook to {saved}.", None
+
         return f"No-op for action type '{t}'.", None

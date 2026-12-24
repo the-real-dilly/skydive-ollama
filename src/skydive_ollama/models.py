@@ -31,6 +31,11 @@ ActionType = Literal[
     "read_file",
     "write_file",
     "list_files",
+    "web_search",
+    "notify",
+    "set_timer",
+    "save_screenshot",
+    "save_skill",
     # On-screen teaching / guidance overlay actions
     "point",
     "highlight",
@@ -67,6 +72,11 @@ DESKTOP_MUTATING_ACTIONS: frozenset[str] = frozenset(
         "read_file",
         "write_file",
         "list_files",
+        "web_search",
+        "notify",
+        "set_timer",
+        "save_screenshot",
+        "save_skill",
     }
 )
 OVERLAY_ACTIONS: frozenset[str] = frozenset({"point", "highlight", "note", "clear_overlay"})
@@ -89,7 +99,7 @@ class ActionSpec(BaseModel):
     keys: list[str] = Field(default_factory=list)
     dx: int = 0
     dy: int = 0
-    seconds: float = Field(default=1.0, ge=0.1, le=300.0)
+    seconds: float = Field(default=1.0, ge=0.1, le=86400.0)
     label: str | None = None
     shape: HighlightShape = "rect"
     color: str | None = None
@@ -150,6 +160,16 @@ class ActionSpec(BaseModel):
             return f"Write file {self.path or ''}".strip()
         if t == "list_files":
             return f"List files in {self.path or self.text or '~'}".strip()
+        if t == "web_search":
+            return f'Search web: "{(self.text or "")[:40]}"'
+        if t == "notify":
+            return f'Notify: "{(self.text or "")[:40]}"'
+        if t == "set_timer":
+            return f'Set timer ({self.seconds:.0f}s): "{(self.text or "")[:36]}"'
+        if t == "save_screenshot":
+            return "Save screenshot to Desktop & clipboard"
+        if t == "save_skill":
+            return f'Save skill playbook: "{self.label or self.path or ""}"'
         if t == "point":
             return f"Point at ({self.x}, {self.y}): {self.label or ''}".strip(": ")
         if t == "highlight":
@@ -259,6 +279,11 @@ def _action_json_schema() -> dict[str, Any]:
                     "read_file",
                     "write_file",
                     "list_files",
+                    "web_search",
+                    "notify",
+                    "set_timer",
+                    "save_screenshot",
+                    "save_skill",
                     "point",
                     "highlight",
                     "note",
@@ -344,6 +369,11 @@ _ACTION_TYPE_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
     "save_memory": ("remember", {}),
     "watch": ("watch_screen", {}),
     "monitor": ("watch_screen", {}),
+    "search": ("web_search", {}),
+    "google": ("web_search", {}),
+    "remind": ("set_timer", {}),
+    "timer": ("set_timer", {}),
+    "screenshot": ("save_screenshot", {}),
 }
 
 _TOP_LEVEL_ACTION_FIELDS = (
