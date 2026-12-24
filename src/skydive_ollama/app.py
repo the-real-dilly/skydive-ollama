@@ -444,7 +444,7 @@ class SkydiveApplication:
             self.agent.pause("Paused by user")
 
     def _on_mode_changed(self, mode: str) -> None:
-        if mode in ("auto", "act", "guide", "cyco"):
+        if mode in ("auto", "act", "guide", "cyco", "dry-run"):
             self.config.mode = mode  # type: ignore[assignment]
             self.config.save()
             self.panel.append_log(f"Switched mode to {mode.upper()}.")

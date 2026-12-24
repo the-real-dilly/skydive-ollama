@@ -101,3 +101,80 @@ def collect_ui_elements(
     except Exception as exc:
         logger.debug("UIA element scan skipped: %s", exc)
         return []
+
+
+_PS_PW_SCRIPT = r"""
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FocusedElement
+if ($null -eq $root) { exit 0 }
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+$win = $root
+while ($null -ne $win) {
+    $parent = $walker.GetParent($win)
+    if ($null -eq $parent -or $parent -eq [System.Windows.Automation.AutomationElement]::RootElement) { break }
+    $win = $parent
+}
+$cond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::IsPasswordProperty, $true
+)
+$els = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+$out = @()
+for ($i = 0; $i -lt $els.Count -and $out.Count -lt 12; $i++) {
+    $r = $els.Item($i).Current.BoundingRectangle
+    if ($r.Width -lt 4 -or $r.Height -lt 4 -or [double]::IsInfinity($r.X)) { continue }
+    $out += @{ x = [int]$r.X; y = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height }
+}
+$out | ConvertTo-Json -Compress
+"""
+
+
+def collect_password_rects(
+    monitor: MonitorBounds, timeout_s: float = 0.25
+) -> list[tuple[int, int, int, int]]:
+    """Return normalized (0-1000) (x, y, w, h) rectangles for visible password inputs on Windows."""
+    if platform.system() != "Windows":
+        return []
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", _PS_PW_SCRIPT],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        raw = proc.stdout.strip()
+        if not raw:
+            return []
+        parsed = json.loads(raw)
+        items = [parsed] if isinstance(parsed, dict) else parsed if isinstance(parsed, list) else []
+        rects: list[tuple[int, int, int, int]] = []
+        for it in items:
+            x = max(0, min(1000, int(round(((int(it["x"]) - monitor.left) / monitor.width) * 1000))))
+            y = max(0, min(1000, int(round(((int(it["y"]) - monitor.top) / monitor.height) * 1000))))
+            w = max(1, min(1000 - x, int(round((int(it["w"]) / monitor.width) * 1000))))
+            h = max(1, min(1000 - y, int(round((int(it["h"]) / monitor.height) * 1000))))
+            rects.append((x, y, w, h))
+        return rects
+    except Exception:
+        return []
+
+
+def mask_image_regions(image, rects: list[tuple[int, int, int, int]]):
+    """Paint solid black redaction boxes over normalized (0-1000) rects on a PIL Image."""
+    if not rects:
+        return image
+    from PIL import ImageDraw
+
+    masked = image.copy()
+    draw = ImageDraw.Draw(masked)
+    w_px, h_px = masked.size
+    for nx, ny, nw, nh in rects:
+        x0 = int(round((nx / 1000.0) * w_px))
+        y0 = int(round((ny / 1000.0) * h_px))
+        x1 = int(round(((nx + nw) / 1000.0) * w_px))
+        y1 = int(round(((ny + nh) / 1000.0) * h_px))
+        draw.rectangle((x0, y0, max(x0 + 4, x1), max(y0 + 4, y1)), fill=(0, 0, 0))
+    return masked

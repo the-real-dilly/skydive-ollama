@@ -239,6 +239,7 @@ class ScreenCapturer:
         show_grid: bool = True,
         last_click: tuple[int, int] | None = None,
         jpeg_quality: int = 78,
+        mask_rects: list[tuple[int, int, int, int]] | None = None,
     ) -> CapturedFrame:
         image, bounds = self.backend.grab_monitor(monitor_index)
         active_window = self.window_title_fn() or ""
@@ -251,6 +252,11 @@ class ScreenCapturer:
                 Image.Resampling.BILINEAR,
                 reducing_gap=2.0,
             )
+
+        if mask_rects:
+            from .uia import mask_image_regions
+
+            working = mask_image_regions(working, mask_rects)
 
         annotated = draw_coordinate_grid(working, last_click=last_click) if show_grid else working
         encoded = encode_jpeg_base64(annotated, max_width=max_width, quality=jpeg_quality)

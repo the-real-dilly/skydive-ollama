@@ -14,6 +14,9 @@ from .voice import voice_dependencies_available
 
 PROVIDER_CHOICES = (
     "ollama",
+    "gemini-api",
+    "openrouter",
+    "openai-api",
     "openai",
     "devin-fed",
     "devin",
@@ -149,20 +152,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("auto", "act", "guide", "cyco"),
-        help="Interaction mode: auto, act (click/type), guide (teach-only), or cyco (auto-accept everything)",
+        choices=("auto", "act", "guide", "cyco", "dry-run"),
+        help="Interaction mode: auto, act, guide, dry-run (preview only), or cyco (auto-accept everything)",
     )
     parser.add_argument(
         "--speed",
         choices=("deliberate", "balanced", "fast", "turbo"),
         help="Cursor and typing speed profile",
     )
+    parser.add_argument("--api-key", help="API key for direct HTTP providers (gemini-api, openrouter, openai-api)")
+    parser.add_argument("--api-url", help="Custom base URL for openai-api / LM Studio / vLLM / OpenRouter")
     parser.add_argument("--no-voice", action="store_true", help="Disable local Whisper voice input")
     parser.add_argument(
         "--check",
         action="store_true",
         help="Run provider, model, monitor, and voice diagnostics without launching the GUI",
     )
+    parser.add_argument("--bench", action="store_true", help="Benchmark capture, UIA, and provider latency")
+    parser.add_argument("--replay", action="store_true", help="Print per-step timing table from recent runs")
+    parser.add_argument("--mcp", action="store_true", help="Run STRATOS as a local stdio MCP server for other agents")
+    parser.add_argument("--live-voice", action="store_true", help="Run full-duplex Gemini Live voice + screen session")
     parser.add_argument("--update", action="store_true", help="Check for and install the latest STRATOS")
     parser.add_argument("--check-update", action="store_true", help="Only check whether an update exists")
     parser.add_argument("--channel", choices=("releases", "main"), help="Update channel")
@@ -186,6 +195,10 @@ def main(argv: list[str] | None = None) -> int:
         config.provider = args.provider
     if args.url:
         config.ollama_url = args.url
+    if args.api_key:
+        config.http_api.api_key = args.api_key
+    if args.api_url:
+        config.http_api.base_url = args.api_url
 
     if args.cli_binary:
         if config.provider == "devin-fed":
@@ -210,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.model:
         if config.provider == "ollama":
             config.model = args.model
+        elif config.provider in ("gemini-api", "openrouter", "openai-api"):
+            config.http_api.model = args.model
         elif config.provider == "devin-fed":
             config.devin.model = args.model
         else:
@@ -239,6 +254,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.update or args.check_update:
         return run_update(config, install=args.update)
+    if args.bench:
+        from .telemetry import run_benchmark
+
+        print(run_benchmark(config))
+        return 0
+    if args.replay:
+        from .telemetry import format_replay_table
+
+        print(format_replay_table())
+        return 0
+    if args.mcp:
+        from .mcp_server import StratosMcpServer
+
+        return StratosMcpServer(config=config).serve_stdio()
+    if args.live_voice:
+        from .live_voice import LiveVoiceSession
+
+        return LiveVoiceSession(config=config).run()
 
     if args.check:
         return run_diagnostics(config)

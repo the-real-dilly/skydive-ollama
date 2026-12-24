@@ -191,6 +191,7 @@ class SkydivePanel(QWidget):
             ("auto", "Auto", "Act on tasks or draw teaching pointers when asked 'show me'"),
             ("act", "Act", "Click, type, and operate apps directly"),
             ("guide", "Guide", "Teach-only: draw pointers, circles, and notes without clicking"),
+            ("dry-run", "Dry", "Dry-run: preview where STRATOS would click/type without acting"),
             ("cyco", "Cyco", "Full autonomy: auto-accepts every action without asking (double-Esc still stops)"),
         ):
             btn = QPushButton(caption, mode_container)

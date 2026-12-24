@@ -52,6 +52,16 @@ def create_provider(config: SkydiveConfig) -> VisionProvider:
             num_ctx=config.ollama_num_ctx,
         )
 
+    if config.provider in ("gemini-api", "openrouter", "openai-api"):
+        from .http_provider import DirectHttpProvider
+
+        return DirectHttpProvider(
+            provider=config.provider,
+            api_key=config.http_api.api_key,
+            base_url=config.http_api.base_url,
+            timeout_s=config.request_timeout_s,
+        )
+
     if config.provider == "devin-fed":
         from .devin_client import DevinFedClient
 

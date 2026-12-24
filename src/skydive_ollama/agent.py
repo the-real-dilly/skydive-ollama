@@ -83,6 +83,7 @@ class SkydiveAgent:
         self._completed_steps: list[str] = []
         self._total_task_steps: int = 0
         self._conversation_notes: list[str] = []
+        self._last_instant_action: Any = None
         self._last_click: tuple[int, int] | None = None
         self._last_thumb: Any = None
         self._state: str = "idle"
@@ -316,11 +317,69 @@ class SkydiveAgent:
                 if self._stop_event.is_set():
                     break
 
+                t_step_start = time.perf_counter()
+
                 # Pull any new user instruction or mid-task steering.
                 new_inputs = self._collect_steering()
                 if new_inputs:
                     joined = " | ".join(new_inputs)
                     if not current_goal:
+                        # Fast path: execute simple local commands in ~1 ms with ZERO LLM call!
+                        from .fast_commands import parse_instant_command
+                        from .telemetry import StepTiming, record_step_timing
+
+                        instant_dec = parse_instant_command(joined, self._last_instant_action)
+                        if instant_dec is not None:
+                            verdict = evaluate_action_safety(
+                                instant_dec, self.config.mode, self.config.safety
+                            )
+                            if verdict.allowed and not verdict.requires_confirmation:
+                                t_act = time.perf_counter()
+                                if self.config.mode == "dry-run":
+                                    msg = f"[Dry-Run] Would execute: {instant_dec.action.short_description()}"
+                                    self.callbacks.on_log(msg)
+                                    self.callbacks.on_message(msg)
+                                else:
+                                    monitors = (
+                                        self.capturer.list_monitors()
+                                        if hasattr(self.capturer, "list_monitors")
+                                        else []
+                                    )
+                                    mon = (
+                                        monitors[0]
+                                        if monitors
+                                        else self.capturer.capture(
+                                            monitor_index=self.config.monitor_index,
+                                            max_width=640,
+                                            show_grid=False,
+                                        ).monitor
+                                    )
+                                    self._set_state("acting", instant_dec.status)
+                                    out, _ = self.executor.execute(
+                                        action=instant_dec.action,
+                                        monitor=mon,
+                                        speed=self.config.speed_profile(),
+                                    )
+                                    self._last_instant_action = instant_dec.action
+                                    self.callbacks.on_log(f"[Instant] {out}")
+                                    self.callbacks.on_message(instant_dec.status)
+                                act_ms = (time.perf_counter() - t_act) * 1000.0
+                                tot_ms = (time.perf_counter() - t_step_start) * 1000.0
+                                timing = StepTiming(
+                                    ts=time.time(),
+                                    step=1,
+                                    provider="instant",
+                                    model="local",
+                                    action=instant_dec.action.short_description(),
+                                    dispatch_ms=act_ms,
+                                    total_ms=tot_ms,
+                                    instant=True,
+                                )
+                                record_step_timing(timing)
+                                self.callbacks.on_log(timing.summary_line())
+                                self._set_state("idle", "Ready")
+                                return
+
                         if joined.lower() in ("continue", "keep going", "go on", "resume") and self._last_goal:
                             current_goal = self._last_goal
                             turn_prompt = (
@@ -353,13 +412,24 @@ class SkydiveAgent:
                     )
 
                 self._set_state("watching", f"{_step_label(steps + 1)} · Watching...")
+                t_cap0 = time.perf_counter()
+                mask_rects = None
+                if self.config.safety.mask_password_fields and hasattr(self.capturer, "list_monitors"):
+                    from .uia import collect_password_rects
+
+                    mons = self.capturer.list_monitors()
+                    if mons:
+                        idx_m = max(0, min(len(mons) - 1, self.config.monitor_index - 1))
+                        mask_rects = collect_password_rects(mons[idx_m]) or None
                 frame = self.capturer.capture(
                     monitor_index=self.config.monitor_index,
                     max_width=self.config.capture_max_width,
                     show_grid=self.config.show_coordinate_grid,
                     last_click=self._last_click,
                     jpeg_quality=self.config.jpeg_quality,
+                    **({"mask_rects": mask_rects} if mask_rects else {}),
                 )
+                capture_ms = (time.perf_counter() - t_cap0) * 1000.0
 
                 # Privacy shield: pause if a blocked app (e.g. password manager) is focused.
                 blocked = match_blocked_app(frame.active_window, self.config.safety.blocked_apps)
@@ -387,9 +457,11 @@ class SkydiveAgent:
                 )
                 turn_prompt = f"{progress_txt}\n{turn_prompt}"
 
+                t_uia0 = time.perf_counter()
                 from .uia import collect_ui_elements
 
                 ui_controls = collect_ui_elements(frame.monitor, max_elements=24, timeout_s=0.45)
+                uia_ms = (time.perf_counter() - t_uia0) * 1000.0
                 if ui_controls:
                     turn_prompt += "\n\nVisible UI controls (exact 0-1000 centers):\n" + "\n".join(
                         f"- {c}" for c in ui_controls
@@ -427,12 +499,14 @@ class SkydiveAgent:
                 )
                 messages = self._build_ollama_messages(turn_prompt, frame.base64_jpeg)
 
+                t_llm0 = time.perf_counter()
                 try:
                     decision = self._request_decision_with_retry(active_model, messages)
                 except ProviderError as exc:
                     self.callbacks.on_error(str(exc))
                     self._set_state("error", f"{self.config.provider} error")
                     return
+                inference_ms = (time.perf_counter() - t_llm0) * 1000.0
 
                 if self._stop_event.is_set():
                     break
@@ -558,11 +632,29 @@ class SkydiveAgent:
                     if self.config.mode == "guide" and self._steering_queue.empty():
                         self._set_state("idle", "Showing on screen")
                         return
+                elif self.config.mode == "dry-run":
+                    self._set_state("guiding", f"[Dry-Run] {action.short_description()}")
+                    if action.x is not None and action.y is not None:
+                        self.callbacks.on_annotation_added(
+                            OverlayAnnotation(
+                                kind="point",
+                                x=action.x,
+                                y=action.y,
+                                text=f"DRY-RUN: {action.short_description()}",
+                                color="#f59e0b",
+                            )
+                        )
+                    preview = f"[Dry-Run] Would execute: {action.short_description()}"
+                    self.callbacks.on_log(preview)
+                    self.callbacks.on_message(preview)
+                    self._set_state("idle", "Dry-run preview")
+                    return
                 else:
                     self._set_state("acting", decision.status or action.short_description())
                     speed = self.config.speed_profile()
                     batch = [action, *self._safe_followups(decision)]
                     outcomes: list[str] = []
+                    t_act0 = time.perf_counter()
                     for idx, act in enumerate(batch):
                         if idx > 0:
                             self.callbacks.on_log(f"  ↳ batched: {act.short_description()}")
@@ -580,6 +672,7 @@ class SkydiveAgent:
                             self._last_click = click_xy
                         if self._stop_event.is_set() or not self._pause_event.is_set():
                             break
+                    dispatch_ms = (time.perf_counter() - t_act0) * 1000.0
                     last_action_outcome = " ".join(outcomes)
                     recent_signatures.append(self._action_signature(action))
                     if len(recent_signatures) > 6:
@@ -596,8 +689,28 @@ class SkydiveAgent:
                         brief = "; ".join(s.split(" (", 1)[0] for s in older)
                         self._remember(f"Task milestones: {brief}")
                     # Brief settle wait so the target app paints its response.
+                    t_settle0 = time.perf_counter()
                     if speed.post_action_settle_s > 0 and not self._stop_event.is_set():
                         time.sleep(speed.post_action_settle_s)
+                    settle_ms = (time.perf_counter() - t_settle0) * 1000.0
+
+                    from .telemetry import StepTiming, record_step_timing
+
+                    timing = StepTiming(
+                        ts=time.time(),
+                        step=steps + 1,
+                        provider=self.config.provider,
+                        model=active_model or "default",
+                        action=action.short_description(),
+                        capture_ms=capture_ms,
+                        uia_ms=uia_ms,
+                        inference_ms=inference_ms,
+                        dispatch_ms=dispatch_ms,
+                        settle_ms=settle_ms,
+                        total_ms=(time.perf_counter() - t_step_start) * 1000.0,
+                    )
+                    record_step_timing(timing)
+                    self.callbacks.on_log(timing.summary_line())
 
                 steps += 1
 

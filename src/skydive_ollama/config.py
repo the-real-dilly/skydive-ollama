@@ -11,10 +11,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ActionSpeed = Literal["deliberate", "balanced", "fast", "turbo"]
-AgentMode = Literal["auto", "act", "guide", "cyco"]
+AgentMode = Literal["auto", "act", "guide", "cyco", "dry-run"]
 UpdateChannel = Literal["releases", "main"]
 ProviderType = Literal[
     "ollama",
+    "gemini-api",
+    "openrouter",
+    "openai-api",
     "openai",
     "devin-fed",
     "devin",
@@ -186,6 +189,7 @@ class SafetyConfig(BaseModel):
     confirm_risky_actions: bool = True
     pause_on_human_input: bool = True
     pause_on_mouse_move: bool = False  # moving your mouse no longer interrupts the agent
+    mask_password_fields: bool = True  # redact password boxes in screenshots before sending to models
     human_mouse_tolerance_px: int = 48
     double_esc_window_s: float = 1.0
     blocked_apps: list[str] = Field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))
@@ -251,6 +255,14 @@ class CodingCliConfig(BaseModel):
     extra_args: list[str] = Field(default_factory=list)
 
 
+class HttpApiConfig(BaseModel):
+    """Settings for direct HTTP vision APIs (Gemini REST, OpenRouter, OpenAI / LM Studio / vLLM)."""
+
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
+
+
 class SkydiveConfig(BaseModel):
     """Top-level configuration for Dilly AI 2.0 — STRATOS."""
 
@@ -260,6 +272,7 @@ class SkydiveConfig(BaseModel):
     ollama_keep_alive: str = "15m"
     ollama_num_predict: int = Field(default=1024, ge=128, le=4096)
     ollama_num_ctx: int = Field(default=8192, ge=2048, le=65536)
+    http_api: HttpApiConfig = Field(default_factory=HttpApiConfig)
     devin: DevinFedConfig = Field(default_factory=DevinFedConfig)
     cli: CodingCliConfig = Field(default_factory=CodingCliConfig)
     request_timeout_s: float = 90.0
@@ -292,6 +305,8 @@ class SkydiveConfig(BaseModel):
     def active_model_name(self) -> str:
         if self.provider == "ollama":
             return self.model
+        if self.provider in ("gemini-api", "openrouter", "openai-api"):
+            return self.http_api.model.strip() or self.cli.model.strip()
         if self.provider == "devin-fed":
             return self.devin.model.strip() or self.cli.model.strip()
         return self.cli.model.strip()
