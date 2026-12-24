@@ -445,6 +445,14 @@ class SkydiveAgent:
                     return
 
                 if action.type == "ask_user":
+                    if self.config.mode == "cyco":
+                        last_action_outcome = (
+                            "Cyco mode is active (auto-accept): proceed with your best judgment "
+                            "without asking for confirmation."
+                        )
+                        self.callbacks.on_log("[Cyco] Auto-accepted model question and continuing.")
+                        steps += 1
+                        continue
                     question = action.text or decision.message or "How would you like to proceed?"
                     self.callbacks.on_message(question)
                     self._set_state("idle", "Waiting for your reply")

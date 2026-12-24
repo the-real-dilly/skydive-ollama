@@ -179,7 +179,7 @@ class SkydivePanel(QWidget):
         status_col.addWidget(self.status_label)
         top_row.addLayout(status_col, stretch=1)
 
-        # Mode buttons: Auto | Act | Guide
+        # Mode buttons: Auto | Act | Guide | Cyco
         self._mode_buttons: dict[AgentMode, QPushButton] = {}
         mode_container = QFrame(self)
         mode_container.setObjectName("modeBox")
@@ -190,12 +190,13 @@ class SkydivePanel(QWidget):
             ("auto", "Auto", "Act on tasks or draw teaching pointers when asked 'show me'"),
             ("act", "Act", "Click, type, and operate apps directly"),
             ("guide", "Guide", "Teach-only: draw pointers, circles, and notes without clicking"),
+            ("cyco", "Cyco", "Full autonomy: auto-accepts every action without asking (double-Esc still stops)"),
         ):
             btn = QPushButton(caption, mode_container)
             btn.setCheckable(True)
             btn.setToolTip(tip)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setObjectName("modeBtn")
+            btn.setObjectName("cycoModeBtn" if mode_key == "cyco" else "modeBtn")
             btn.clicked.connect(lambda _checked, m=mode_key: self._select_mode(m))
             mode_layout.addWidget(btn)
             self._mode_buttons[mode_key] = btn  # type: ignore[index]
@@ -355,7 +356,7 @@ class SkydivePanel(QWidget):
                 background: rgba(255, 255, 255, 0.06);
                 border-radius: 9px;
             }}
-            QPushButton#modeBtn {{
+            QPushButton#modeBtn, QPushButton#cycoModeBtn {{
                 background: transparent;
                 color: rgba(226, 232, 240, 0.78);
                 border: none;
@@ -367,6 +368,10 @@ class SkydivePanel(QWidget):
             QPushButton#modeBtn:checked {{
                 background: {accent};
                 color: #0b1120;
+            }}
+            QPushButton#cycoModeBtn:checked {{
+                background: #e11d48;
+                color: white;
             }}
             QPushButton#pillBtn, QPushButton#iconBtn {{
                 background: rgba(255, 255, 255, 0.08);
@@ -473,6 +478,8 @@ class SkydivePanel(QWidget):
     def _select_mode(self, mode: str) -> None:
         self._update_mode_buttons(mode)
         self.mode_changed.emit(mode)
+        if mode == "cyco" and self.approval_frame.isVisible():
+            self._on_approve()
 
     def _update_mode_buttons(self, active_mode: str) -> None:
         for key, btn in self._mode_buttons.items():

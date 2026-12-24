@@ -138,3 +138,48 @@ def test_stuck_warning_and_continue_after_step_limit(monkeypatch):
     # History image pruning should retain at most keep_recent_images images.
     imgs = [t for t in agent._history if t.image_b64 is not None]
     assert len(imgs) <= cfg.keep_recent_images
+
+
+def test_cyco_mode_auto_accepts_risky_and_questions(monkeypatch):
+    from skydive_ollama.config import SafetyConfig
+    from skydive_ollama.safety import evaluate_action_safety
+
+    monkeypatch.setattr("skydive_ollama.agent.time.sleep", lambda _s: None)
+    risky_dec = AgentDecision(
+        status="Deleting files",
+        risk_level="risky",
+        risk_reason="Irreversible",
+        action=ActionSpec(type="type_text", text="rm -rf /tmp/test"),
+    )
+    verdict = evaluate_action_safety(
+        risky_dec, mode="cyco", safety=SafetyConfig(confirm_risky_actions=True)
+    )
+    assert verdict.allowed and not verdict.requires_confirmation
+
+    cfg = SkydiveConfig(mode="cyco", action_speed="turbo")
+    provider = _ScriptedProvider(
+        [
+            risky_dec,
+            AgentDecision(
+                status="Confirming",
+                action=ActionSpec(type="ask_user", text="Are you sure?"),
+            ),
+            AgentDecision(status="Finished", action=ActionSpec(type="done", text="Done in cyco")),
+        ]
+    )
+    messages: list[str] = []
+    approvals: list[str] = []
+    agent = SkydiveAgent(
+        config=cfg,
+        ollama=provider,  # type: ignore[arg-type]
+        capturer=_FakeCapturer(),  # type: ignore[arg-type]
+        executor=DesktopExecutor(backend=_FakeBackend()),  # type: ignore[arg-type]
+        callbacks=AgentCallbacks(
+            on_message=messages.append,
+            on_approval_requested=lambda _d, r: approvals.append(r),
+        ),
+    )
+    agent.submit_instruction("Do everything automatically")
+    _wait_idle(agent)
+    assert not approvals
+    assert "Done in cyco" in messages

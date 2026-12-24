@@ -149,8 +149,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("auto", "act", "guide"),
-        help="Interaction mode: auto, act (click/type), or guide (teach-only overlay)",
+        choices=("auto", "act", "guide", "cyco"),
+        help="Interaction mode: auto, act (click/type), guide (teach-only), or cyco (auto-accept everything)",
     )
     parser.add_argument(
         "--speed",

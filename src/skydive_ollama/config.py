@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ActionSpeed = Literal["deliberate", "balanced", "fast", "turbo"]
-AgentMode = Literal["auto", "act", "guide"]
+AgentMode = Literal["auto", "act", "guide", "cyco"]
 UpdateChannel = Literal["releases", "main"]
 ProviderType = Literal[
     "ollama",

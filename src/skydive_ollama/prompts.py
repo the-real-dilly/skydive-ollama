@@ -21,6 +21,14 @@ def build_system_prompt(config: SkydiveConfig, mode_override: AgentMode | None =
             "and dialogue actions (message, ask_user, done) to show the user where to click "
             "or explain what to do."
         )
+    elif mode == "cyco":
+        mode_block = (
+            "CURRENT MODE: CYCO (FULL AUTONOMY / AUTO-ACCEPT).\n"
+            "- Operate the computer directly with full autonomy using click, move, drag, "
+            "type_text, press_key, scroll, and wait.\n"
+            "- All actions are auto-approved. NEVER use `ask_user` — make your best judgment "
+            "and keep executing until the goal is visibly complete, then return `done`."
+        )
     elif mode == "act":
         mode_block = (
             "CURRENT MODE: ACT.\n"

@@ -65,6 +65,10 @@ def evaluate_action_safety(
             reason=f"Blocked '{action.type}' because Skydive is in Guide (Teach-only) mode.",
         )
 
+    # Cyco mode: auto-accept everything without confirmation prompts.
+    if mode == "cyco":
+        return SafetyVerdict(allowed=True, requires_confirmation=False)
+
     if not safety.confirm_risky_actions:
         return SafetyVerdict(allowed=True, requires_confirmation=False)
 
