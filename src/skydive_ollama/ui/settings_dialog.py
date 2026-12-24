@@ -345,11 +345,15 @@ class SettingsDialog(QDialog):
         form.addRow("Review Gate:", self.confirm_risky_check)
 
         self.human_takeover_check = QCheckBox(
-            "Pause automatically when you move your mouse or start typing",
+            "Pause automatically when you start typing",
             tab,
         )
         self.human_takeover_check.setChecked(self._config.safety.pause_on_human_input)
         form.addRow("Human Priority:", self.human_takeover_check)
+
+        self.mouse_pause_check = QCheckBox("Also pause when I move my mouse", tab)
+        self.mouse_pause_check.setChecked(self._config.safety.pause_on_mouse_move)
+        form.addRow("", self.mouse_pause_check)
 
         self.blocked_apps_edit = QTextEdit(tab)
         self.blocked_apps_edit.setPlainText("\n".join(self._config.safety.blocked_apps))
@@ -491,6 +495,7 @@ class SettingsDialog(QDialog):
 
         cfg.safety.confirm_risky_actions = self.confirm_risky_check.isChecked()
         cfg.safety.pause_on_human_input = self.human_takeover_check.isChecked()
+        cfg.safety.pause_on_mouse_move = self.mouse_pause_check.isChecked()
         cfg.safety.blocked_apps = [
             line.strip()
             for line in self.blocked_apps_edit.toPlainText().splitlines()
