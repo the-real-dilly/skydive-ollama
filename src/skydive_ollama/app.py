@@ -451,6 +451,13 @@ class SkydiveApplication:
 
 
 def run_desktop_app(config: SkydiveConfig) -> int:
+    if sys.platform == "win32":
+        try:  # Own taskbar identity so Windows shows the STRATOS icon, not python's
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DillyAI.STRATOS")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setWindowIcon(_make_tray_icon())
     app.setQuitOnLastWindowClosed(False)

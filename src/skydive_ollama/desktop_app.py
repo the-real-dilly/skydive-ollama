@@ -51,6 +51,17 @@ def write_icon(path: Path, size: int = 256) -> Path:
     return path
 
 
+def write_ico(path: Path) -> Path:
+    """Write a multi-size Windows .ico from the STRATOS logo."""
+    from PIL import Image
+
+    tmp = write_icon(path.with_suffix(".png"), 256)
+    Image.open(tmp).save(
+        path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+    )
+    return path
+
+
 def _linux_paths(home: Path) -> tuple[Path, Path]:
     return (
         home / ".local/share/applications" / f"{APP_ID}.desktop",
@@ -109,11 +120,18 @@ def install_desktop_app(home: Path | None = None, platform: str | None = None) -
     appdata = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
     lnk = appdata / "Microsoft/Windows/Start Menu/Programs" / f"{APP_NAME}.lnk"
     lnk.parent.mkdir(parents=True, exist_ok=True)
+    ico = home / ".dilly-ai" / "stratos" / "stratos.ico"
+    ico.parent.mkdir(parents=True, exist_ok=True)
+    write_ico(ico)
     ps = (
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');"
         "$s.TargetPath='{}';$s.Arguments='-m skydive_ollama.cli';"
-        "$s.Description='STRATOS';$s.Save()"
-    ).format(str(lnk).replace("'", "''"), cmd[0].replace("'", "''"))
+        "$s.IconLocation='{}';$s.Description='STRATOS';$s.Save()"
+    ).format(
+        str(lnk).replace("'", "''"),
+        cmd[0].replace("'", "''"),
+        str(ico).replace("'", "''"),
+    )
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
     return [lnk]
 
