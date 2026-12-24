@@ -226,10 +226,10 @@ class CodingCliClient:
                 ("o3", "OpenAI o3 reasoning"),
             ],
             "gemini": [
-                ("", "Gemini CLI default model"),
-                ("gemini-2.5-pro", "Google Gemini 2.5 Pro (high-accuracy vision)"),
-                ("gemini-2.5-flash", "Google Gemini 2.5 Flash (fast real-time loop)"),
-                ("gemini-3-pro", "Google Gemini 3 Pro"),
+                ("", "Gemini CLI default model (recommended)"),
+                ("gemini-3.5-flash-lite", "Google Gemini 3.5 Flash-Lite (fast real-time loop)"),
+                ("gemini-3-pro", "Google Gemini 3 Pro (high-accuracy long tasks)"),
+                ("gemini-2.5-pro", "Google Gemini 2.5 Pro"),
             ],
             "anthropic": [
                 ("", "Claude Code default model"),

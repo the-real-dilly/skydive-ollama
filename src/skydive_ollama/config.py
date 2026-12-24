@@ -70,7 +70,7 @@ CLI_PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
         "label": "Google Gemini CLI",
         "binary": "gemini",
         "transport": "acp",
-        "model_hint": "gemini-2.5-pro / gemini-2.5-flash / default",
+        "model_hint": "default / gemini-3.5-flash-lite / gemini-3-pro",
         "auth_hint": "Sign in once with `gemini` (Google Account or GEMINI_API_KEY).",
     },
     "anthropic": {
