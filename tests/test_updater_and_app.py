@@ -181,3 +181,39 @@ def test_memory_uia_and_power_actions(tmp_path):
     dec = AgentDecision(status="Run", action=ActionSpec(type="run_command", text="echo hi"))
     assert evaluate_action_safety(dec, "act", SafetyConfig(confirm_risky_actions=True)).requires_confirmation
     assert not evaluate_action_safety(dec, "cyco", SafetyConfig(confirm_risky_actions=True)).requires_confirmation
+
+
+def test_wake_word_and_file_tools(tmp_path):
+    from skydive_ollama.config import SPEED_PROFILES, SafetyConfig
+    from skydive_ollama.executor import DesktopExecutor
+    from skydive_ollama.models import ActionSpec, AgentDecision, MonitorBounds
+    from skydive_ollama.safety import evaluate_action_safety
+    from skydive_ollama.voice import extract_wake_command
+
+    assert extract_wake_command("Hey Stratos, open Discord", ["hey stratos", "stratos"]) == "open Discord"
+    assert extract_wake_command("just chatting with friends", ["hey stratos", "stratos"]) is None
+
+    mon = MonitorBounds(index=1, left=0, top=0, width=1000, height=1000)
+    exe = DesktopExecutor()
+    note = tmp_path / "notes.txt"
+
+    out_w, _ = exe.execute(
+        ActionSpec(type="write_file", path=str(note), text="hello stratos"),
+        mon,
+        SPEED_PROFILES["turbo"],
+    )
+    assert "Wrote" in out_w
+
+    out_r, _ = exe.execute(
+        ActionSpec(type="read_file", path=str(note)), mon, SPEED_PROFILES["turbo"]
+    )
+    assert "hello stratos" in out_r
+
+    out_l, _ = exe.execute(
+        ActionSpec(type="list_files", path=str(tmp_path)), mon, SPEED_PROFILES["turbo"]
+    )
+    assert "notes.txt" in out_l
+
+    w_dec = AgentDecision(status="Write", action=ActionSpec(type="write_file", path=str(note), text="x"))
+    assert evaluate_action_safety(w_dec, "act", SafetyConfig(confirm_risky_actions=True)).requires_confirmation
+    assert not evaluate_action_safety(w_dec, "cyco", SafetyConfig(confirm_risky_actions=True)).requires_confirmation

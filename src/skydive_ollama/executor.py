@@ -514,4 +514,64 @@ class DesktopExecutor:
                 else f'Already remembered: "{fact[:100]}"'
             ), None
 
+        if t == "read_file":
+            from pathlib import Path
+
+            raw_p = (action.path or action.text or "").strip()
+            if not raw_p:
+                return "No path provided for read_file.", None
+            target = Path(raw_p).expanduser()
+            if not target.exists() or not target.is_file():
+                return f"File not found: {target}", None
+            try:
+                if target.suffix.lower() == ".pdf":
+                    try:
+                        from pypdf import PdfReader
+
+                        reader = PdfReader(str(target))
+                        content = "\n".join((pg.extract_text() or "") for pg in reader.pages[:15])
+                    except Exception:
+                        content = "(Install pypdf to extract PDF text.)"
+                else:
+                    content = target.read_text(encoding="utf-8", errors="replace")
+                return f"File {target} ({len(content)} chars):\n{content[:2500]}", None
+            except Exception as exc:
+                return f"Failed to read {target}: {exc}", None
+
+        if t == "write_file":
+            from pathlib import Path
+
+            raw_p = (action.path or "").strip()
+            if not raw_p:
+                return "No path provided for write_file.", None
+            target = Path(raw_p).expanduser()
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = action.text or ""
+                target.write_text(data, encoding="utf-8")
+                return f"Wrote {len(data)} characters to {target}.", None
+            except Exception as exc:
+                return f"Failed to write {target}: {exc}", None
+
+        if t == "list_files":
+            from pathlib import Path
+
+            raw_p = (action.path or action.text or "").strip()
+            target = Path(raw_p).expanduser() if raw_p else Path.home()
+            if not target.exists() or not target.is_dir():
+                return f"Directory not found: {target}", None
+            try:
+                entries = sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+                lines = []
+                for e in entries[:40]:
+                    if e.is_dir():
+                        lines.append(f"[DIR]  {e.name}/")
+                    else:
+                        sz = e.stat().st_size
+                        lines.append(f"[FILE] {e.name} ({sz} B)")
+                more = f"\n... ({len(entries) - 40} more)" if len(entries) > 40 else ""
+                return f"Directory {target}:\n" + "\n".join(lines) + more, None
+            except Exception as exc:
+                return f"Failed to list {target}: {exc}", None
+
         return f"No-op for action type '{t}'.", None

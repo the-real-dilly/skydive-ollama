@@ -43,6 +43,7 @@ class _UiBridge(QObject):
     human_takeover = Signal(str)
     toggle_panel = Signal()
     toggle_mic = Signal()
+    update_available = Signal(str, bool)
 
 
 def _make_tray_icon(accent_hex: str = "#38bdf8") -> QIcon:
@@ -218,7 +219,11 @@ class SkydiveApplication:
         self.panel.deny_requested.connect(self.agent.deny_pending_action)
         self.panel.reset_memory_requested.connect(self.agent.reset_memory)
         self.panel.close_requested.connect(QApplication.quit)
+        self.panel.update_install_requested.connect(self._install_pending_update)
+        self.bridge.update_available.connect(self.panel.show_update_banner)
         self.overlay.annotations_changed.connect(self.panel.set_annotation_count)
+        self._pending_update_info = None
+        self._update_installed = False
 
     def start(self) -> None:
         self._setup_tray()
@@ -283,16 +288,63 @@ class SkydiveApplication:
                     if info.available and cfg.updates.auto_install:
                         res = updater.install_update(info)
                         msg = res.message + (" Restart STRATOS to apply." if res.success else "")
-                        if res.success and info.commit_sha and info.tag_name == "main":
-                            cfg.updates.installed_commit = info.commit_sha
+                        if res.success:
+                            self._pending_update_info = info
+                            self._update_installed = True
+                            if info.commit_sha and info.tag_name == "main":
+                                cfg.updates.installed_commit = info.commit_sha
+                            self.bridge.update_available.emit(
+                                f"Updated to v{info.latest_version} — click Restart Now to apply.",
+                                True,
+                            )
                     elif info.available:
-                        msg += " Run `stratos --update` to install."
+                        self._pending_update_info = info
+                        self._update_installed = False
+                        self.bridge.update_available.emit(info.summary_line, False)
+                        msg += " Click Update & Restart or run `stratos --update`."
                     cfg.save()
             except Exception as exc:  # noqa: BLE001
                 msg = f"Update check failed: {exc}"
             self.bridge.log_added.emit(f"[Update] {msg}")
 
         threading.Thread(target=work, daemon=True, name="stratos-update").start()
+
+    def _install_pending_update(self) -> None:
+        """Install the pending update (if not already installed) and restart STRATOS."""
+        import threading
+
+        from .updater import AutoUpdater, restart_application
+
+        if self._update_installed:
+            self.shutdown()
+            restart_application()
+            return
+        info = self._pending_update_info
+        if info is None:
+            return
+        cfg = self.config
+
+        def work() -> None:
+            try:
+                with AutoUpdater(cfg.updates, __version__) as updater:
+                    res = updater.install_update(info)
+                if res.success:
+                    if info.commit_sha and info.tag_name == "main":
+                        cfg.updates.installed_commit = info.commit_sha
+                    cfg.save()
+                    self._update_installed = True
+                    self.bridge.log_added.emit(f"[Update] {res.message}")
+                    self.bridge.update_available.emit(
+                        f"Installed v{info.latest_version} — click Restart Now to relaunch.",
+                        True,
+                    )
+                else:
+                    self.bridge.log_added.emit(f"[Update] {res.message}")
+                    self.bridge.update_available.emit(f"Update failed: {res.message}", False)
+            except Exception as exc:  # noqa: BLE001
+                self.bridge.log_added.emit(f"[Update] Install failed: {exc}")
+
+        threading.Thread(target=work, daemon=True, name="stratos-update-install").start()
 
     def shutdown(self) -> None:
         self.speech.stop()

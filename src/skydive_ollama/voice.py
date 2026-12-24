@@ -29,6 +29,20 @@ def is_stop_phrase(text: str, stop_phrases: list[str]) -> bool:
     return any(norm == normalize_transcript(p) for p in stop_phrases if p.strip())
 
 
+def extract_wake_command(text: str, wake_words: list[str]) -> str | None:
+    """If `text` includes a wake word (e.g. 'Hey Stratos'), return the trailing command, else None."""
+    lowered = text.lower()
+    for ww in sorted(wake_words, key=len, reverse=True):
+        w = ww.strip().lower()
+        if not w:
+            continue
+        m = re.search(rf"\b{re.escape(w)}\b[\s,.:;!?-]*", lowered)
+        if m:
+            cmd = text[m.end() :].strip()
+            return cmd or None
+    return None
+
+
 def voice_dependencies_available() -> tuple[bool, str]:
     """Check whether optional offline voice dependencies (`sounddevice` + `faster-whisper`) exist."""
     missing: list[str] = []
@@ -291,6 +305,11 @@ class LocalVoiceListener:
                 if is_stop_phrase(text, self.config.stop_phrases):
                     self.on_stop_phrase()
                 else:
+                    if self.config.wake_word_enabled and not self.config.discord_call_mode:
+                        cmd = extract_wake_command(text, self.config.wake_words)
+                        if not cmd:
+                            continue
+                        text = cmd
                     self.on_transcript(text)
             except Exception as exc:
                 logger.warning("Local Whisper transcription error: %s", exc)

@@ -513,6 +513,43 @@ class SkydiveAgent:
                     self._set_state("idle", "Ready")
                     return
 
+                if action.type == "watch_screen":
+                    watch_for = max(5.0, min(300.0, action.seconds if action.seconds > 1.5 else 60.0))
+                    self._set_state("watching", f"Watching screen for changes (up to {watch_for:.0f}s)...")
+                    baseline = frame.thumbnail
+                    started = time.monotonic()
+                    deadline = started + watch_for
+                    changed = False
+                    while time.monotonic() < deadline and not self._stop_event.is_set():
+                        if not self._pause_event.is_set() or not self._steering_queue.empty():
+                            break
+                        time.sleep(0.6)
+                        if self._stop_event.is_set() or not self._steering_queue.empty():
+                            break
+                        probe = self.capturer.capture(
+                            monitor_index=self.config.monitor_index,
+                            max_width=640,
+                            show_grid=False,
+                            jpeg_quality=55,
+                        )
+                        if frame_difference(baseline, probe.thumbnail) >= 0.008:
+                            self._last_thumb = probe.thumbnail
+                            changed = True
+                            break
+                    elapsed = time.monotonic() - started
+                    if changed:
+                        self.callbacks.on_log(f"[Watch] Screen changed after {elapsed:.1f}s — waking up.")
+                        last_action_outcome = (
+                            f"Screen changed after watching {elapsed:.1f}s. Inspect what changed and act."
+                        )
+                    else:
+                        self.callbacks.on_log(f"[Watch] No change after {elapsed:.1f}s — re-checking.")
+                        last_action_outcome = (
+                            f"Watched screen for {elapsed:.1f}s with no major visual change."
+                        )
+                    steps += 1
+                    continue
+
                 if action.type in OVERLAY_ACTIONS:
                     self._set_state("guiding", decision.status or "Guiding on screen")
                     last_action_outcome = self._apply_overlay_action(action)

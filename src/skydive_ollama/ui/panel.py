@@ -120,6 +120,7 @@ class SkydivePanel(QWidget):
     deny_requested = Signal()
     reset_memory_requested = Signal()
     close_requested = Signal()
+    update_install_requested = Signal()
 
     def __init__(self, config: SkydiveConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -281,6 +282,51 @@ class SkydivePanel(QWidget):
         input_row.addWidget(self.send_btn)
 
         outer.addLayout(input_row)
+
+        # --- Quick-Action Macro Chips ---
+        if self.config.quick_macros:
+            macro_row = QHBoxLayout()
+            macro_row.setSpacing(6)
+            for item in self.config.quick_macros[:5]:
+                lbl = str(item.get("label") or "").strip()
+                prm = str(item.get("prompt") or "").strip()
+                if not lbl or not prm:
+                    continue
+                chip = QPushButton(lbl, self)
+                chip.setObjectName("macroChip")
+                chip.setToolTip(prm)
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.clicked.connect(lambda _checked=False, p=prm: self._run_macro(p))
+                macro_row.addWidget(chip)
+            macro_row.addStretch(1)
+            outer.addLayout(macro_row)
+
+        # --- Update Available Banner (hidden until an update is found) ---
+        self.update_frame = QFrame(self)
+        self.update_frame.setObjectName("updateFrame")
+        up_layout = QHBoxLayout(self.update_frame)
+        up_layout.setContentsMargins(10, 7, 10, 7)
+        up_layout.setSpacing(8)
+
+        self.update_label = QLabel("", self.update_frame)
+        self.update_label.setWordWrap(True)
+        self.update_label.setObjectName("updateLabel")
+        up_layout.addWidget(self.update_label, stretch=1)
+
+        self.update_now_btn = QPushButton("Update & Restart", self.update_frame)
+        self.update_now_btn.setObjectName("approveBtn")
+        self.update_now_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_now_btn.clicked.connect(self._on_update_clicked)
+        up_layout.addWidget(self.update_now_btn)
+
+        later_btn = QPushButton("Later", self.update_frame)
+        later_btn.setObjectName("pillBtn")
+        later_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        later_btn.clicked.connect(self._dismiss_update)
+        up_layout.addWidget(later_btn)
+
+        self.update_frame.setVisible(False)
+        outer.addWidget(self.update_frame)
 
         # --- Risky Action Approval Banner (hidden until needed) ---
         self.approval_frame = QFrame(self)
@@ -449,6 +495,29 @@ class SkydivePanel(QWidget):
                 border: 1px solid #f59e0b;
                 border-radius: 10px;
             }}
+            QFrame#updateFrame {{
+                background: rgba(16, 185, 129, 0.14);
+                border: 1px solid #10b981;
+                border-radius: 10px;
+            }}
+            QLabel#updateLabel {{
+                color: #d1fae5;
+                font-size: 12px;
+                font-weight: 600;
+            }}
+            QPushButton#macroChip {{
+                background: rgba(255, 255, 255, 0.05);
+                color: rgba(226, 232, 240, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.10);
+                border-radius: 10px;
+                padding: 3px 9px;
+                font-size: 11px;
+                font-weight: 600;
+            }}
+            QPushButton#macroChip:hover {{
+                background: rgba(255, 255, 255, 0.14);
+                border: 1px solid {accent};
+            }}
             QLabel#approvalLabel {{
                 color: #fef3c7;
                 font-size: 12px;
@@ -507,6 +576,26 @@ class SkydivePanel(QWidget):
         self.approval_frame.setVisible(False)
         self.adjustSize()
         self.deny_requested.emit()
+
+    def _run_macro(self, prompt: str) -> None:
+        self.append_log(f"Macro: {prompt}")
+        self.instruction_submitted.emit(prompt)
+
+    def _on_update_clicked(self) -> None:
+        self.update_now_btn.setEnabled(False)
+        self.update_now_btn.setText("Updating...")
+        self.update_install_requested.emit()
+
+    def _dismiss_update(self) -> None:
+        self.update_frame.setVisible(False)
+        self.adjustSize()
+
+    def show_update_banner(self, message: str, ready_to_restart: bool = False) -> None:
+        self.update_label.setText(message)
+        self.update_now_btn.setEnabled(True)
+        self.update_now_btn.setText("Restart Now" if ready_to_restart else "Update & Restart")
+        self.update_frame.setVisible(True)
+        self.adjustSize()
 
     def set_agent_state(self, state: str, status_text: str) -> None:
         self._is_running = state not in ("idle", "error")

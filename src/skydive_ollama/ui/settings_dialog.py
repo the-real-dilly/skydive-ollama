@@ -92,6 +92,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._build_voice_tab(), "Voice")
         tabs.addTab(self._build_safety_tab(), "Safety & Privacy")
         tabs.addTab(self._build_appearance_tab(), "Appearance")
+        tabs.addTab(self._build_memory_updates_tab(), "Memory & Updates")
         layout.addWidget(tabs)
 
         buttons = QDialogButtonBox(
@@ -303,6 +304,12 @@ class SettingsDialog(QDialog):
         self.voice_enabled_check.setChecked(self._config.voice.enabled)
         form.addRow("Voice:", self.voice_enabled_check)
 
+        self.wake_word_check = QCheckBox(
+            "Require wake word ('Hey Stratos') before acting", tab
+        )
+        self.wake_word_check.setChecked(self._config.voice.wake_word_enabled)
+        form.addRow("Wake Word:", self.wake_word_check)
+
         self.discord_call_check = QCheckBox(
             "2-way Discord Call Mode (hear call audio & talk back live)", tab
         )
@@ -311,6 +318,7 @@ class SettingsDialog(QDialog):
 
         from ..tts import NEURAL_VOICE_PRESETS, list_input_devices, list_output_devices
 
+        voice_row = QHBoxLayout()
         self.tts_voice_combo = QComboBox(tab)
         for v_id, v_label in NEURAL_VOICE_PRESETS:
             self.tts_voice_combo.addItem(v_label, v_id)
@@ -320,7 +328,12 @@ class SettingsDialog(QDialog):
         elif self._config.voice.tts_voice:
             self.tts_voice_combo.addItem(self._config.voice.tts_voice, self._config.voice.tts_voice)
             self.tts_voice_combo.setCurrentIndex(self.tts_voice_combo.count() - 1)
-        form.addRow("Speaking Voice:", self.tts_voice_combo)
+        preview_btn = QPushButton("Preview", tab)
+        preview_btn.setToolTip("Hear a quick sample of the selected speaking voice")
+        preview_btn.clicked.connect(self._preview_voice)
+        voice_row.addWidget(self.tts_voice_combo, stretch=1)
+        voice_row.addWidget(preview_btn)
+        form.addRow("Speaking Voice:", voice_row)
 
         self.tts_device_combo = QComboBox(tab)
         self.tts_device_combo.addItem("Auto (VB-Cable / Virtual Mic if installed)", "")
@@ -538,6 +551,7 @@ class SettingsDialog(QDialog):
         cfg.custom_instructions = self.custom_instructions_edit.toPlainText().strip()
 
         cfg.voice.enabled = self.voice_enabled_check.isChecked()
+        cfg.voice.wake_word_enabled = self.wake_word_check.isChecked()
         cfg.voice.discord_call_mode = self.discord_call_check.isChecked()
         cfg.voice.tts_voice = str(self.tts_voice_combo.currentData() or "")
         cfg.voice.tts_output_device = str(self.tts_device_combo.currentData() or "")
@@ -561,4 +575,91 @@ class SettingsDialog(QDialog):
         cfg.appearance.overlay_color = self._colors["overlay_color"]
         cfg.appearance.panel_opacity = float(self.opacity_spin.value())
         cfg.appearance.show_screen_border_glow = self.glow_check.isChecked()
+
+        cfg.updates.enabled = self.updates_enabled_check.isChecked()
+        cfg.updates.auto_install = self.updates_auto_install_check.isChecked()
+        cfg.updates.channel = self.updates_channel_combo.currentData() or "releases"
+
+        # Persist edited long-term memory facts directly to disk.
+        from ..memory import LongTermMemory
+
+        mem = LongTermMemory()
+        mem.clear()
+        for line in self.memory_edit.toPlainText().splitlines():
+            if line.strip():
+                mem.add(line.strip())
+
         return cfg
+
+    def _preview_voice(self) -> None:
+        from ..tts import SpeechEngine
+
+        voice_id = str(self.tts_voice_combo.currentData() or "")
+        eng = SpeechEngine(
+            rate=self._config.voice.tts_rate,
+            voice_name=voice_id,
+            pitch=self._config.voice.tts_pitch,
+            output_device="",
+        )
+        eng.speak("Hey there, I'm Stratos — ready when you are.", blocking=False)
+
+    def _build_memory_updates_tab(self) -> QWidget:
+        from .. import __version__
+        from ..memory import LongTermMemory
+
+        tab = QWidget(self)
+        form = QFormLayout(tab)
+
+        self.memory_edit = QTextEdit(tab)
+        self.memory_edit.setPlaceholderText("One remembered fact per line (saved across restarts)...")
+        self.memory_edit.setPlainText("\n".join(LongTermMemory().all_facts()))
+        self.memory_edit.setFixedHeight(130)
+        form.addRow("Long-Term Memory:", self.memory_edit)
+
+        clear_mem_btn = QPushButton("Clear Memory", tab)
+        clear_mem_btn.clicked.connect(lambda: self.memory_edit.clear())
+        form.addRow("", clear_mem_btn)
+
+        self.updates_enabled_check = QCheckBox("Check for STRATOS updates automatically", tab)
+        self.updates_enabled_check.setChecked(self._config.updates.enabled)
+        form.addRow("Auto-Update:", self.updates_enabled_check)
+
+        self.updates_auto_install_check = QCheckBox(
+            "Install updates automatically in the background", tab
+        )
+        self.updates_auto_install_check.setChecked(self._config.updates.auto_install)
+        form.addRow("", self.updates_auto_install_check)
+
+        self.updates_channel_combo = QComboBox(tab)
+        self.updates_channel_combo.addItem("Stable Releases (recommended)", "releases")
+        self.updates_channel_combo.addItem("Main Branch (latest commits)", "main")
+        ch_idx = self.updates_channel_combo.findData(self._config.updates.channel)
+        if ch_idx >= 0:
+            self.updates_channel_combo.setCurrentIndex(ch_idx)
+        form.addRow("Update Channel:", self.updates_channel_combo)
+
+        check_row = QHBoxLayout()
+        check_btn = QPushButton("Check Now", tab)
+        check_btn.clicked.connect(self._check_updates_now)
+        self.update_status_label = QLabel(f"Installed version: v{__version__}", tab)
+        self.update_status_label.setWordWrap(True)
+        check_row.addWidget(check_btn)
+        check_row.addWidget(self.update_status_label, stretch=1)
+        form.addRow("Version:", check_row)
+
+        return tab
+
+    def _check_updates_now(self) -> None:
+        from .. import __version__
+        from ..updater import AutoUpdater
+
+        self.update_status_label.setText("Checking for updates...")
+        cfg_up = self._config.updates.model_copy(
+            update={"channel": self.updates_channel_combo.currentData() or "releases"}
+        )
+        try:
+            with AutoUpdater(cfg_up, __version__) as updater:
+                info = updater.check_for_updates(force=True)
+            self.update_status_label.setText(info.summary_line)
+        except Exception as exc:
+            self.update_status_label.setText(f"Update check failed: {exc}")

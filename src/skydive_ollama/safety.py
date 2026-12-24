@@ -72,12 +72,18 @@ def evaluate_action_safety(
     if not safety.confirm_risky_actions:
         return SafetyVerdict(allowed=True, requires_confirmation=False)
 
-    # Layer 1: Model self-flagged risky action or direct shell execution.
+    # Layer 1: Model self-flagged risky action or direct shell/file writes.
     if action.type == "run_command":
         return SafetyVerdict(
             allowed=True,
             requires_confirmation=True,
             reason=f"Direct shell command: {(action.text or '')[:80]}",
+        )
+    if action.type == "write_file":
+        return SafetyVerdict(
+            allowed=True,
+            requires_confirmation=True,
+            reason=f"Write file: {(action.path or '')[:80]}",
         )
 
     if decision.risk_level == "risky":

@@ -27,6 +27,10 @@ ActionType = Literal[
     "fetch_url",
     "run_command",
     "remember",
+    "watch_screen",
+    "read_file",
+    "write_file",
+    "list_files",
     # On-screen teaching / guidance overlay actions
     "point",
     "highlight",
@@ -59,6 +63,10 @@ DESKTOP_MUTATING_ACTIONS: frozenset[str] = frozenset(
         "fetch_url",
         "run_command",
         "remember",
+        "watch_screen",
+        "read_file",
+        "write_file",
+        "list_files",
     }
 )
 OVERLAY_ACTIONS: frozenset[str] = frozenset({"point", "highlight", "note", "clear_overlay"})
@@ -81,11 +89,12 @@ class ActionSpec(BaseModel):
     keys: list[str] = Field(default_factory=list)
     dx: int = 0
     dy: int = 0
-    seconds: float = Field(default=1.0, ge=0.1, le=15.0)
+    seconds: float = Field(default=1.0, ge=0.1, le=300.0)
     label: str | None = None
     shape: HighlightShape = "rect"
     color: str | None = None
     url: str | None = None
+    path: str | None = None
 
     def short_description(self) -> str:
         t = self.type
@@ -133,6 +142,14 @@ class ActionSpec(BaseModel):
         if t == "remember":
             preview = (self.text or "")[:40]
             return f'Remember: "{preview}"'
+        if t == "watch_screen":
+            return f"Watch screen for changes (up to {self.seconds:.0f}s)"
+        if t == "read_file":
+            return f"Read file {self.path or self.text or ''}".strip()
+        if t == "write_file":
+            return f"Write file {self.path or ''}".strip()
+        if t == "list_files":
+            return f"List files in {self.path or self.text or '~'}".strip()
         if t == "point":
             return f"Point at ({self.x}, {self.y}): {self.label or ''}".strip(": ")
         if t == "highlight":
@@ -238,6 +255,10 @@ def _action_json_schema() -> dict[str, Any]:
                     "fetch_url",
                     "run_command",
                     "remember",
+                    "watch_screen",
+                    "read_file",
+                    "write_file",
+                    "list_files",
                     "point",
                     "highlight",
                     "note",
@@ -265,6 +286,7 @@ def _action_json_schema() -> dict[str, Any]:
             "shape": {"type": "string", "enum": ["rect", "circle"]},
             "color": {"type": ["string", "null"]},
             "url": {"type": ["string", "null"]},
+            "path": {"type": ["string", "null"]},
         },
         "required": ["type"],
     }
@@ -320,6 +342,8 @@ _ACTION_TYPE_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
     "bash": ("run_command", {}),
     "cmd": ("run_command", {}),
     "save_memory": ("remember", {}),
+    "watch": ("watch_screen", {}),
+    "monitor": ("watch_screen", {}),
 }
 
 _TOP_LEVEL_ACTION_FIELDS = (
@@ -347,6 +371,7 @@ _TOP_LEVEL_ACTION_FIELDS = (
     "color",
     "shape",
     "url",
+    "path",
 )
 
 

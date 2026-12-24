@@ -147,6 +147,8 @@ class VoiceConfig(BaseModel):
 
     enabled: bool = True
     start_muted: bool = False
+    wake_word_enabled: bool = False
+    wake_words: list[str] = Field(default_factory=lambda: ["hey stratos", "ok stratos", "stratos"])
     discord_call_mode: bool = False
     tts_output_device: str = ""
     tts_rate: int = Field(default=2, ge=-5, le=5)
@@ -273,6 +275,13 @@ class SkydiveConfig(BaseModel):
     provider_max_retries: int = Field(default=2, ge=0, le=5)
     temperature: float = Field(default=0.1, ge=0.0, le=1.5)
     custom_instructions: str = ""
+    quick_macros: list[dict[str, str]] = Field(
+        default_factory=lambda: [
+            {"label": "Watch & Reply", "prompt": "Watch this chat screen and reply automatically whenever a new message arrives."},
+            {"label": "Video Call", "prompt": "Start a video call and greet them on voice."},
+            {"label": "Summarize", "prompt": "Summarize what is currently on my screen in 3 concise bullet points."},
+        ]
+    )
     toggle_hotkey: str = "ctrl+space"
     mic_hotkey: str = "cmd+d" if platform.system() == "Darwin" else "ctrl+d"
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
