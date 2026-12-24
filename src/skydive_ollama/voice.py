@@ -184,13 +184,24 @@ class LocalVoiceListener:
                 except queue.Full:
                     pass
 
+            device_arg: int | None = self.config.input_device
+            if device_arg is None and (
+                self.config.input_device_name or self.config.discord_call_mode
+            ):
+                from .tts import find_call_input_device
+
+                found = find_call_input_device(self.config.input_device_name)
+                if found is not None:
+                    device_arg = found[0]
+                    logger.info("Voice listener using input device '%s' (id=%d)", found[1], found[0])
+
             self._stop_event.clear()
             self._stream = sd.InputStream(
                 samplerate=self.config.sample_rate,
                 channels=1,
                 dtype="float32",
                 blocksize=blocksize,
-                device=self.config.input_device,
+                device=device_arg,
                 callback=audio_callback,
             )
             self._stream.start()

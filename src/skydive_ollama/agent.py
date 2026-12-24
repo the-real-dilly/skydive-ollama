@@ -387,6 +387,14 @@ class SkydiveAgent:
                 )
                 turn_prompt = f"{progress_txt}\n{turn_prompt}"
 
+                from .uia import collect_ui_elements
+
+                ui_controls = collect_ui_elements(frame.monitor, max_elements=24, timeout_s=0.45)
+                if ui_controls:
+                    turn_prompt += "\n\nVisible UI controls (exact 0-1000 centers):\n" + "\n".join(
+                        f"- {c}" for c in ui_controls
+                    )
+
                 if self._conversation_notes:
                     mem_lines = "\n".join(f"- {n}" for n in self._conversation_notes[-18:])
                     turn_prompt += f"\n\nConversation memory (earlier in this session):\n{mem_lines}"

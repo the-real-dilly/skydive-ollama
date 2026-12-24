@@ -303,7 +303,24 @@ class SettingsDialog(QDialog):
         self.voice_enabled_check.setChecked(self._config.voice.enabled)
         form.addRow("Voice:", self.voice_enabled_check)
 
-        from ..tts import list_output_devices
+        self.discord_call_check = QCheckBox(
+            "2-way Discord Call Mode (hear call audio & talk back live)", tab
+        )
+        self.discord_call_check.setChecked(self._config.voice.discord_call_mode)
+        form.addRow("Discord Call:", self.discord_call_check)
+
+        from ..tts import NEURAL_VOICE_PRESETS, list_input_devices, list_output_devices
+
+        self.tts_voice_combo = QComboBox(tab)
+        for v_id, v_label in NEURAL_VOICE_PRESETS:
+            self.tts_voice_combo.addItem(v_label, v_id)
+        v_idx = self.tts_voice_combo.findData(self._config.voice.tts_voice)
+        if v_idx >= 0:
+            self.tts_voice_combo.setCurrentIndex(v_idx)
+        elif self._config.voice.tts_voice:
+            self.tts_voice_combo.addItem(self._config.voice.tts_voice, self._config.voice.tts_voice)
+            self.tts_voice_combo.setCurrentIndex(self.tts_voice_combo.count() - 1)
+        form.addRow("Speaking Voice:", self.tts_voice_combo)
 
         self.tts_device_combo = QComboBox(tab)
         self.tts_device_combo.addItem("Auto (VB-Cable / Virtual Mic if installed)", "")
@@ -318,6 +335,20 @@ class SettingsDialog(QDialog):
             )
             self.tts_device_combo.setCurrentIndex(self.tts_device_combo.count() - 1)
         form.addRow("Discord Voice Output:", self.tts_device_combo)
+
+        self.input_device_combo = QComboBox(tab)
+        self.input_device_combo.addItem("Auto (Default mic, or Stereo Mix / Virtual Cable in Call Mode)", "")
+        for _idx, dev_name in list_input_devices():
+            self.input_device_combo.addItem(dev_name, dev_name)
+        in_idx = self.input_device_combo.findData(self._config.voice.input_device_name)
+        if in_idx >= 0:
+            self.input_device_combo.setCurrentIndex(in_idx)
+        elif self._config.voice.input_device_name:
+            self.input_device_combo.addItem(
+                self._config.voice.input_device_name, self._config.voice.input_device_name
+            )
+            self.input_device_combo.setCurrentIndex(self.input_device_combo.count() - 1)
+        form.addRow("Listen Input Device:", self.input_device_combo)
 
         self.whisper_combo = QComboBox(tab)
         self.whisper_combo.setEditable(True)
@@ -507,7 +538,10 @@ class SettingsDialog(QDialog):
         cfg.custom_instructions = self.custom_instructions_edit.toPlainText().strip()
 
         cfg.voice.enabled = self.voice_enabled_check.isChecked()
+        cfg.voice.discord_call_mode = self.discord_call_check.isChecked()
+        cfg.voice.tts_voice = str(self.tts_voice_combo.currentData() or "")
         cfg.voice.tts_output_device = str(self.tts_device_combo.currentData() or "")
+        cfg.voice.input_device_name = str(self.input_device_combo.currentData() or "")
         cfg.voice.whisper_model = self.whisper_combo.currentText().strip() or "base.en"
         cfg.voice.vad_rms_threshold = float(self.vad_spin.value())
         cfg.voice.silence_duration_s = float(self.silence_spin.value())

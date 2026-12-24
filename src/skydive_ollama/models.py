@@ -23,6 +23,10 @@ ActionType = Literal[
     "generate_image",
     "copy",
     "paste",
+    "open_app",
+    "fetch_url",
+    "run_command",
+    "remember",
     # On-screen teaching / guidance overlay actions
     "point",
     "highlight",
@@ -51,6 +55,10 @@ DESKTOP_MUTATING_ACTIONS: frozenset[str] = frozenset(
         "generate_image",
         "copy",
         "paste",
+        "open_app",
+        "fetch_url",
+        "run_command",
+        "remember",
     }
 )
 OVERLAY_ACTIONS: frozenset[str] = frozenset({"point", "highlight", "note", "clear_overlay"})
@@ -115,6 +123,16 @@ class ActionSpec(BaseModel):
             return "Copy to clipboard"
         if t == "paste":
             return "Paste from clipboard" + (" + Enter" if self.press_enter else "")
+        if t == "open_app":
+            return f"Open app: {self.text or self.label or ''}".strip()
+        if t == "fetch_url":
+            return f"Fetch {self.url or self.text or ''}".strip()
+        if t == "run_command":
+            preview = (self.text or "")[:40]
+            return f'Run command: "{preview}"'
+        if t == "remember":
+            preview = (self.text or "")[:40]
+            return f'Remember: "{preview}"'
         if t == "point":
             return f"Point at ({self.x}, {self.y}): {self.label or ''}".strip(": ")
         if t == "highlight":
@@ -216,6 +234,10 @@ def _action_json_schema() -> dict[str, Any]:
                     "generate_image",
                     "copy",
                     "paste",
+                    "open_app",
+                    "fetch_url",
+                    "run_command",
+                    "remember",
                     "point",
                     "highlight",
                     "note",
@@ -292,6 +314,12 @@ _ACTION_TYPE_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
     "send_image": ("generate_image", {}),
     "copy_text": ("copy", {}),
     "paste_text": ("paste", {}),
+    "launch_app": ("open_app", {}),
+    "start_app": ("open_app", {}),
+    "shell": ("run_command", {}),
+    "bash": ("run_command", {}),
+    "cmd": ("run_command", {}),
+    "save_memory": ("remember", {}),
 }
 
 _TOP_LEVEL_ACTION_FIELDS = (

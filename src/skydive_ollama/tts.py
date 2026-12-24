@@ -1,7 +1,9 @@
-"""Text-to-Speech engine supporting direct audio routing into Discord voice (e.g. VB-Cable)."""
+"""Neural (Edge-TTS) & native Text-to-Speech engine with direct Discord voice audio routing."""
 
 from __future__ import annotations
 
+import asyncio
+import io
 import logging
 import os
 import platform
@@ -17,6 +19,17 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+NEURAL_VOICE_PRESETS: list[tuple[str, str]] = [
+    ("en-US-AvaMultilingualNeural", "Ava — Smooth & alluring (US, default)"),
+    ("en-US-EmmaMultilingualNeural", "Emma — Warm & velvety (US)"),
+    ("en-GB-SoniaNeural", "Sonia — Sultry British (UK)"),
+    ("en-US-JennyNeural", "Jenny — Soft & natural (US)"),
+    ("en-US-AndrewMultilingualNeural", "Andrew — Deep & smooth (US)"),
+    ("en-GB-RyanNeural", "Ryan — Smooth British (UK)"),
+    ("en-US-BrianMultilingualNeural", "Brian — Warm baritone (US)"),
+    ("", "System Offline Voice (Windows SAPI / macOS say)"),
+]
+
 _VIRTUAL_CABLE_HINTS = (
     "cable input",
     "vb-audio virtual cable",
@@ -24,6 +37,16 @@ _VIRTUAL_CABLE_HINTS = (
     "voicemeeter aux input",
     "blackhole",
     "virtual audio",
+)
+
+_CALL_INPUT_HINTS = (
+    "stereo mix",
+    "what u hear",
+    "cable output",
+    "voicemeeter out",
+    "voicemeeter aux out",
+    "blackhole",
+    "loopback",
 )
 
 
@@ -35,6 +58,20 @@ def list_output_devices() -> list[tuple[int, str]]:
         out: list[tuple[int, str]] = []
         for idx, dev in enumerate(sd.query_devices()):
             if dev.get("max_output_channels", 0) > 0:
+                out.append((idx, str(dev.get("name", f"Device {idx}"))))
+        return out
+    except Exception:
+        return []
+
+
+def list_input_devices() -> list[tuple[int, str]]:
+    """Return available audio recording / loopback input devices as (device_index, name)."""
+    try:
+        import sounddevice as sd
+
+        out: list[tuple[int, str]] = []
+        for idx, dev in enumerate(sd.query_devices()):
+            if dev.get("max_input_channels", 0) > 0:
                 out.append((idx, str(dev.get("name", f"Device {idx}"))))
         return out
     except Exception:
@@ -59,18 +96,61 @@ def find_discord_output_device(preferred: str = "") -> tuple[int, str] | None:
     return None
 
 
+def find_call_input_device(preferred: str = "") -> tuple[int, str] | None:
+    """Resolve an audio input/loopback device for hearing Discord voice calls."""
+    devices = list_input_devices()
+    if not devices:
+        return None
+    pref = preferred.strip().lower()
+    if pref:
+        for idx, name in devices:
+            if pref in name.lower():
+                return idx, name
+        return None
+    for idx, name in devices:
+        low = name.lower()
+        if any(hint in low for hint in _CALL_INPUT_HINTS):
+            return idx, name
+    return None
+
+
+def _decode_mp3_to_pcm(mp3_bytes: bytes) -> tuple[np.ndarray, int] | None:
+    """Decode MP3 bytes to (float32_audio, sample_rate) using PyAV (bundled with faster-whisper)."""
+    try:
+        import av
+
+        container = av.open(io.BytesIO(mp3_bytes))
+        stream = container.streams.audio[0]
+        sr = int(stream.rate or 24000)
+        resampler = av.AudioResampler(format="flt", layout="mono", rate=sr)
+        chunks: list[np.ndarray] = []
+        for frame in container.decode(stream):
+            for out_frame in resampler.resample(frame):
+                arr = out_frame.to_ndarray()
+                chunks.append(arr.reshape(-1))
+        container.close()
+        if not chunks:
+            return None
+        return np.concatenate(chunks).astype(np.float32), sr
+    except Exception as exc:
+        logger.debug("PyAV MP3 decode unavailable: %s", exc)
+        return None
+
+
 class SpeechEngine:
-    """Synthesizes speech and routes it to Discord voice (virtual cable) or default speakers."""
+    """Neural (Edge-TTS) + native OS TTS with direct routing into Discord voice."""
 
     def __init__(
         self,
         rate: int = 2,
-        voice_name: str = "",
+        voice_name: str = "en-US-AvaMultilingualNeural",
+        pitch: str = "-3Hz",
         output_device: str = "",
         on_speaking_changed: Callable[[bool], None] | None = None,
     ) -> None:
         self.rate = max(-5, min(5, int(rate)))
         self.voice_name = voice_name.strip()
+        self.pitch = pitch.strip() or "-3Hz"
         self.output_device = output_device.strip()
         self._on_speaking_changed = on_speaking_changed
         self._lock = threading.Lock()
@@ -84,19 +164,47 @@ class SpeechEngine:
         return self._speaking
 
     def warmup(self) -> None:
-        """Pre-start the persistent Windows PowerShell SAPI worker for instant synthesis."""
+        """Pre-start the persistent Windows PowerShell SAPI fallback worker."""
         if platform.system() == "Windows":
             with self._lock:
                 self._ensure_win_worker_unlocked()
+
+    def _synthesize_neural(self, text: str) -> tuple[np.ndarray, int] | None:
+        """Synthesize smooth neural speech via Edge-TTS and decode to PCM in memory."""
+        if not self.voice_name or "Neural" not in self.voice_name:
+            return None
+        try:
+            import edge_tts
+        except ImportError:
+            return None
+
+        pct = max(-35, min(35, self.rate * 5))
+        rate_str = f"{pct:+d}%"
+
+        async def _fetch() -> bytes:
+            comm = edge_tts.Communicate(
+                text, voice=self.voice_name, rate=rate_str, pitch=self.pitch
+            )
+            buf = bytearray()
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    buf.extend(chunk["data"])
+            return bytes(buf)
+
+        try:
+            mp3_bytes = asyncio.run(_fetch())
+            if not mp3_bytes:
+                return None
+            return _decode_mp3_to_pcm(mp3_bytes)
+        except Exception as exc:
+            logger.debug("Edge-TTS synthesis failed (falling back to OS TTS): %s", exc)
+            return None
 
     def _ensure_win_worker_unlocked(self) -> subprocess.Popen[str] | None:
         if self._win_worker is not None and self._win_worker.poll() is None:
             return self._win_worker
         env = dict(os.environ)
-        env["STRATOS_TTS_VOICE"] = self.voice_name
-        # Protocol per line on stdin:
-        #   SPEAK|<text>             -> speak to default audio device
-        #   WAV|<path>|<text>        -> render WAV file silently (for routing to virtual cable)
+        env["STRATOS_TTS_VOICE"] = "" if "Neural" in self.voice_name else self.voice_name
         ps_script = (
             "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
@@ -143,7 +251,7 @@ class SpeechEngine:
             return None
 
     def _synthesize_wav(self, text: str, wav_path: Path) -> bool:
-        """Render speech silently into `wav_path` for playback to a specific audio device."""
+        """Render OS speech silently into `wav_path` for playback to a specific audio device."""
         sys_name = platform.system()
         if sys_name == "Windows":
             with self._lock:
@@ -162,7 +270,7 @@ class SpeechEngine:
                 return False
             wpm = max(130, min(340, 210 + self.rate * 20))
             cmd = [say_bin, "-r", str(wpm), "-o", str(wav_path), "--data-format=LEI16@22050"]
-            if self.voice_name:
+            if self.voice_name and "Neural" not in self.voice_name:
                 cmd.extend(["-v", self.voice_name])
             cmd.append(text)
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -182,9 +290,13 @@ class SpeechEngine:
         return False
 
     @staticmethod
-    def _play_wav_on_device(wav_path: Path, device_idx: int) -> None:
+    def _play_pcm(audio: np.ndarray, sample_rate: int, device_idx: int | None) -> None:
         import sounddevice as sd
 
+        sd.play(audio, samplerate=sample_rate, device=device_idx, blocking=True)
+
+    @staticmethod
+    def _play_wav_on_device(wav_path: Path, device_idx: int | None) -> None:
         with wave.open(str(wav_path), "rb") as wf:
             channels = wf.getnchannels()
             rate = wf.getframerate()
@@ -196,29 +308,35 @@ class SpeechEngine:
             audio = np.frombuffer(raw, dtype=np.uint8).astype(np.float32) / 128.0 - 1.0
         if channels > 1:
             audio = audio.reshape(-1, channels)
-        sd.play(audio, samplerate=rate, device=device_idx, blocking=True)
+        SpeechEngine._play_pcm(audio, rate, device_idx)
 
     def speak(self, text: str, blocking: bool = True) -> bool:
-        """Speak text into the configured Discord voice output device (or default speakers)."""
+        """Speak text using neural Edge-TTS (or OS fallback) routed to Discord voice / speakers."""
         cleaned = " ".join(text.split()).strip()
         if not cleaned:
             return False
         payload = cleaned[:1000]
         target = find_discord_output_device(self.output_device)
+        dev_idx = target[0] if target is not None else None
 
         def _run() -> None:
             with self._speak_lock:
                 self._set_speaking(True)
                 try:
-                    # Prefer direct WAV -> chosen/virtual-cable output device (e.g. VB-Cable for Discord)
-                    if target is not None:
-                        dev_idx, dev_name = target
+                    # 1. Preferred: smooth neural Edge-TTS -> sounddevice (routes to VB-Cable or default)
+                    pcm = self._synthesize_neural(payload)
+                    if pcm is not None:
+                        audio, sr = pcm
+                        self._play_pcm(audio, sr, dev_idx)
+                        return
+
+                    # 2. OS TTS rendered to WAV -> specific virtual cable output
+                    if dev_idx is not None:
                         fd, tmp = tempfile.mkstemp(prefix="stratos-tts-", suffix=".wav")
                         os.close(fd)
                         wav_path = Path(tmp)
                         try:
                             if self._synthesize_wav(payload, wav_path):
-                                logger.info("Playing TTS to audio device '%s' (id=%d)", dev_name, dev_idx)
                                 self._play_wav_on_device(wav_path, dev_idx)
                                 return
                         finally:
@@ -227,7 +345,7 @@ class SpeechEngine:
                             except Exception:
                                 pass
 
-                    # Fallback: default OS playback
+                    # 3. Fallback: OS default speaker playback
                     if platform.system() == "Windows":
                         with self._lock:
                             proc = self._ensure_win_worker_unlocked()
@@ -268,7 +386,7 @@ class SpeechEngine:
                 return None
             wpm = max(130, min(340, 210 + self.rate * 20))
             cmd = [say_bin, "-r", str(wpm)]
-            if self.voice_name:
+            if self.voice_name and "Neural" not in self.voice_name:
                 cmd.extend(["-v", self.voice_name])
             cmd.append(text)
             return cmd

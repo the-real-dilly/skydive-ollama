@@ -87,11 +87,14 @@ class SkydiveApplication:
             on_audio_level=lambda lvl: self.bridge.voice_level.emit(lvl),
             on_status=lambda msg: self.bridge.voice_status.emit(msg),
         )
+        from .memory import LongTermMemory
         from .tts import SpeechEngine
 
+        self.memory = LongTermMemory()
         self.speech = SpeechEngine(
             rate=config.voice.tts_rate,
             voice_name=config.voice.tts_voice,
+            pitch=config.voice.tts_pitch,
             output_device=config.voice.tts_output_device,
             on_speaking_changed=self.voice.set_suppressed,
         )
@@ -100,6 +103,7 @@ class SkydiveApplication:
             tracker=self.tracker,
             on_cursor_preview=lambda nx, ny, label: self.bridge.cursor_target.emit(nx, ny, label),
             speech=self.speech,
+            memory=self.memory,
         )
         self.agent = SkydiveAgent(
             config=config,
@@ -358,6 +362,13 @@ class SkydiveApplication:
         self.agent.submit_instruction(text)
 
     def _on_voice_transcript(self, text: str) -> None:
+        if self.config.voice.discord_call_mode:
+            self.panel.append_log(f"[Discord Call]: {text}")
+            self.panel.show_reply(f'Call audio: "{text}"')
+            self.agent.submit_instruction(
+                f"[Discord Voice Call — reply directly out loud using speak]: {text}"
+            )
+            return
         self.panel.append_log(f"You (voice): {text}")
         self.panel.show_reply(f'Heard: "{text}"')
         self.agent.submit_instruction(text)
@@ -425,6 +436,8 @@ class SkydiveApplication:
             or new_cfg.voice.whisper_model != self.config.voice.whisper_model
             or new_cfg.voice.vad_rms_threshold != self.config.voice.vad_rms_threshold
             or new_cfg.voice.silence_duration_s != self.config.voice.silence_duration_s
+            or new_cfg.voice.discord_call_mode != self.config.voice.discord_call_mode
+            or new_cfg.voice.input_device_name != self.config.voice.input_device_name
         )
 
         self.config = new_cfg
@@ -432,6 +445,8 @@ class SkydiveApplication:
         self.agent.config = new_cfg
         self.input_monitor.safety = new_cfg.safety
         self.speech.output_device = new_cfg.voice.tts_output_device
+        self.speech.voice_name = new_cfg.voice.tts_voice
+        self.speech.pitch = new_cfg.voice.tts_pitch
 
         if provider_changed:
             self.agent.stop("Switching provider")

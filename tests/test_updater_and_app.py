@@ -143,3 +143,41 @@ def test_generate_image_and_copy_paste(monkeypatch, tmp_path):
     assert "Pasted" in out_paste
     assert any(e[0] == "keys" and e[1][-1] == "v" for e in events)
     assert any(e[0] == "keys" and e[1] == ["enter"] for e in events)
+
+
+def test_memory_uia_and_power_actions(tmp_path):
+    from skydive_ollama.config import SPEED_PROFILES, SafetyConfig
+    from skydive_ollama.executor import DesktopExecutor
+    from skydive_ollama.memory import LongTermMemory
+    from skydive_ollama.models import ActionSpec, AgentDecision, MonitorBounds
+    from skydive_ollama.safety import evaluate_action_safety
+    from skydive_ollama.tts import NEURAL_VOICE_PRESETS
+    from skydive_ollama.uia import _norm_elements
+
+    # Neural voice presets include Ava default
+    assert any(vid == "en-US-AvaMultilingualNeural" for vid, _ in NEURAL_VOICE_PRESETS)
+
+    # Long-term memory persists across instances
+    mem_path = tmp_path / "memory.json"
+    mem = LongTermMemory(path=mem_path)
+    mon = MonitorBounds(index=1, left=0, top=0, width=1000, height=1000)
+    exe = DesktopExecutor(memory=mem)
+    out, _ = exe.execute(
+        ActionSpec(type="remember", text="Alek is on Discord"), mon, SPEED_PROFILES["turbo"]
+    )
+    assert "Saved to long-term memory" in out
+    reloaded = LongTermMemory(path=mem_path)
+    assert "Alek is on Discord" in reloaded.all_facts()
+
+    # UIA coordinate normalization
+    els = _norm_elements([{"t": "Button", "n": "Call", "x": 500, "y": 250}], mon, max_elements=10)
+    assert els == ['Button "Call" at (500, 250)']
+
+    # run_command executes and is gated in act mode / auto-approved in cyco mode
+    cmd_out, _ = exe.execute(
+        ActionSpec(type="run_command", text="echo stratos_ok"), mon, SPEED_PROFILES["turbo"]
+    )
+    assert "stratos_ok" in cmd_out
+    dec = AgentDecision(status="Run", action=ActionSpec(type="run_command", text="echo hi"))
+    assert evaluate_action_safety(dec, "act", SafetyConfig(confirm_risky_actions=True)).requires_confirmation
+    assert not evaluate_action_safety(dec, "cyco", SafetyConfig(confirm_risky_actions=True)).requires_confirmation

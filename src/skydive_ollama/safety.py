@@ -72,7 +72,14 @@ def evaluate_action_safety(
     if not safety.confirm_risky_actions:
         return SafetyVerdict(allowed=True, requires_confirmation=False)
 
-    # Layer 1: Model self-flagged risky action.
+    # Layer 1: Model self-flagged risky action or direct shell execution.
+    if action.type == "run_command":
+        return SafetyVerdict(
+            allowed=True,
+            requires_confirmation=True,
+            reason=f"Direct shell command: {(action.text or '')[:80]}",
+        )
+
     if decision.risk_level == "risky":
         reason = decision.risk_reason or f"Model flagged '{action.short_description()}' as risky."
         return SafetyVerdict(allowed=True, requires_confirmation=True, reason=reason)

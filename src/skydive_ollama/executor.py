@@ -154,11 +154,13 @@ class DesktopExecutor:
         tracker: HumanInputTracker | None = None,
         on_cursor_preview: Callable[[int, int, str], None] | None = None,
         speech: Any = None,
+        memory: Any = None,
     ) -> None:
         self._backend = backend
         self.tracker = tracker
         self.on_cursor_preview = on_cursor_preview
         self.speech = speech
+        self.memory = memory
 
     @property
     def backend(self) -> DesktopBackend:
@@ -393,5 +395,123 @@ class DesktopExecutor:
                 self.backend.press_keys(["enter"])
                 return "Pasted from clipboard and pressed Enter.", click_xy
             return "Pasted from clipboard.", click_xy
+
+        if t == "open_app":
+            import os
+            import subprocess
+            from pathlib import Path
+
+            raw = (action.text or action.label or "").strip()
+            if not raw:
+                return "No app name provided for open_app.", None
+            sys_name = platform.system()
+            low = raw.lower()
+            try:
+                if sys_name == "Windows":
+                    win_aliases = {
+                        "edge": "msedge",
+                        "microsoft edge": "msedge",
+                        "chrome": "chrome",
+                        "google chrome": "chrome",
+                        "firefox": "firefox",
+                        "notepad": "notepad",
+                        "calculator": "calc",
+                        "calc": "calc",
+                        "explorer": "explorer",
+                        "terminal": "wt",
+                        "powershell": "powershell",
+                        "cmd": "cmd",
+                        "code": "code",
+                        "vscode": "code",
+                        "spotify": "spotify:",
+                        "discord": "discord:",
+                        "settings": "ms-settings:",
+                    }
+                    target = win_aliases.get(low, raw)
+                    if low == "discord":
+                        upd = Path(os.environ.get("LOCALAPPDATA", "")) / "Discord" / "Update.exe"
+                        if upd.exists():
+                            subprocess.Popen([str(upd), "--processStart", "Discord.exe"])
+                            return "Launched Discord.", None
+                    subprocess.Popen(
+                        ["cmd", "/c", "start", "", target],
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                elif sys_name == "Darwin":
+                    subprocess.Popen(["open", "-a", raw])
+                else:
+                    subprocess.Popen([raw])
+                return f"Launched app '{raw}'.", None
+            except Exception as exc:
+                return f"Failed to launch app '{raw}': {exc}", None
+
+        if t == "fetch_url":
+            import re
+            from urllib.parse import urlparse
+
+            import httpx
+
+            raw_url = (action.url or action.text or "").strip()
+            if not raw_url:
+                return "No URL provided for fetch_url.", None
+            if "://" not in raw_url:
+                raw_url = f"https://{raw_url}"
+            if urlparse(raw_url).scheme.lower() not in ("http", "https"):
+                return "fetch_url only supports http:// and https:// URLs.", None
+            try:
+                resp = httpx.get(
+                    raw_url,
+                    follow_redirects=True,
+                    timeout=12.0,
+                    headers={"User-Agent": "STRATOS/0.3"},
+                )
+                resp.raise_for_status()
+                body = resp.text
+                body = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", body)
+                body = re.sub(r"(?s)<[^>]+>", " ", body)
+                body = " ".join(body.split())
+                return f"Fetched {raw_url} ({resp.status_code}): {body[:1200]}", None
+            except Exception as exc:
+                return f"Failed to fetch {raw_url}: {exc}", None
+
+        if t == "run_command":
+            import subprocess
+
+            cmd_str = (action.text or "").strip()
+            if not cmd_str:
+                return "No command provided for run_command.", None
+            try:
+                proc = subprocess.run(
+                    cmd_str,
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=15.0,
+                )
+                out = (proc.stdout or "").strip()
+                err = (proc.stderr or "").strip()
+                combined = "\n".join(p for p in (out, err) if p)[:1200]
+                return f"Command exited {proc.returncode}: {combined or '(no output)'}", None
+            except subprocess.TimeoutExpired:
+                return "Command timed out after 15s.", None
+            except Exception as exc:
+                return f"Command failed: {exc}", None
+
+        if t == "remember":
+            fact = (action.text or "").strip()
+            if not fact:
+                return "Nothing to remember.", None
+            if self.memory is None:
+                from .memory import LongTermMemory
+
+                self.memory = LongTermMemory()
+            added = self.memory.add(fact)
+            return (
+                f'Saved to long-term memory: "{fact[:100]}"'
+                if added
+                else f'Already remembered: "{fact[:100]}"'
+            ), None
 
         return f"No-op for action type '{t}'.", None

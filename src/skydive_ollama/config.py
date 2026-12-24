@@ -147,14 +147,17 @@ class VoiceConfig(BaseModel):
 
     enabled: bool = True
     start_muted: bool = False
+    discord_call_mode: bool = False
     tts_output_device: str = ""
     tts_rate: int = Field(default=2, ge=-5, le=5)
-    tts_voice: str = ""
+    tts_voice: str = "en-US-AvaMultilingualNeural"
+    tts_pitch: str = "-3Hz"
     preload_model: bool = True
     whisper_model: str = "base.en"
     device: str = "auto"
     compute_type: str = "int8"
     input_device: int | None = None
+    input_device_name: str = ""
     sample_rate: int = 16000
     vad_rms_threshold: float = 0.018
     silence_duration_s: float = 0.50
