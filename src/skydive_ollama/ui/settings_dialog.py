@@ -286,6 +286,17 @@ class SettingsDialog(QDialog):
         self.temp_spin.setValue(self._config.temperature)
         form.addRow("Temperature (Ollama):", self.temp_spin)
 
+        dbg_row = QHBoxLayout()
+        self.debug_mode_check = QCheckBox(
+            "Advanced Debug Mode (verbose logs + save step screenshots/JSON)", tab
+        )
+        self.debug_mode_check.setChecked(self._config.debug_mode)
+        open_dbg_btn = QPushButton("Open Folder", tab)
+        open_dbg_btn.clicked.connect(self._open_debug_folder)
+        dbg_row.addWidget(self.debug_mode_check, stretch=1)
+        dbg_row.addWidget(open_dbg_btn)
+        form.addRow("Diagnostics:", dbg_row)
+
         self.custom_instructions_edit = QTextEdit(tab)
         self.custom_instructions_edit.setPlaceholderText(
             "Example: Save exports to Desktop/Reports. Prefer Firefox over Chrome. Always ask before sending emails."
@@ -548,6 +559,7 @@ class SettingsDialog(QDialog):
         cfg.action_speed = self.speed_combo.currentData() or "balanced"
         cfg.max_steps_per_task = int(self.max_steps_spin.value())
         cfg.temperature = float(self.temp_spin.value())
+        cfg.debug_mode = self.debug_mode_check.isChecked()
         cfg.custom_instructions = self.custom_instructions_edit.toPlainText().strip()
 
         cfg.voice.enabled = self.voice_enabled_check.isChecked()
@@ -590,6 +602,21 @@ class SettingsDialog(QDialog):
                 mem.add(line.strip())
 
         return cfg
+
+    def _open_debug_folder(self) -> None:
+        import os
+        import platform
+        import subprocess
+
+        from ..debugger import default_debug_root
+
+        folder = str(default_debug_root())
+        if platform.system() == "Windows":
+            os.startfile(folder)  # type: ignore[attr-defined]
+        elif platform.system() == "Darwin":
+            subprocess.Popen(["open", folder])
+        else:
+            subprocess.Popen(["xdg-open", folder])
 
     def _preview_voice(self) -> None:
         from ..tts import SpeechEngine

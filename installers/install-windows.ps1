@@ -2,11 +2,11 @@
 $ErrorActionPreference = "Stop"
 
 $AppDir = if ($env:STRATOS_HOME) { $env:STRATOS_HOME } else { Join-Path $env:LOCALAPPDATA "DillyAI\Stratos" }
-$WheelUrl = "https://dillion.dillonmay.com/dilly-ai/downloads/skydive_ollama-0.4.0-py3-none-any.whl"
+$WheelUrl = "https://dillion.dillonmay.com/dilly-ai/downloads/skydive_ollama-0.4.1-py3-none-any.whl"
 $WithVoice = if ($env:STRATOS_VOICE) { $env:STRATOS_VOICE } else { "1" }
 
 Write-Host "==================================================" -ForegroundColor Cyan
-Write-Host "  DILLY AI 2.0 - STRATOS (v0.4.0) Installer" -ForegroundColor White
+Write-Host "  DILLY AI 2.0 - STRATOS (v0.4.1) Installer" -ForegroundColor White
 Write-Host "  Desktop Computer-Use & Teaching Overlay Agent" -ForegroundColor Gray
 Write-Host "==================================================" -ForegroundColor Cyan
 

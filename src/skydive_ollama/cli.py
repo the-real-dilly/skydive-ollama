@@ -177,6 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--channel", choices=("releases", "main"), help="Update channel")
     parser.add_argument("--install-app", action="store_true", help="Install desktop launcher / menu entry")
     parser.add_argument("--uninstall-app", action="store_true", help="Remove desktop launcher")
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable Advanced Debug Mode (verbose logs + per-step screenshots/prompts/JSON snapshots)",
+    )
     parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
     return parser
 
@@ -186,11 +191,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
+        level=logging.DEBUG if (args.verbose or args.debug) else logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
     config = SkydiveConfig.load()
+    if args.debug:
+        config.debug_mode = True
     if args.provider:
         config.provider = args.provider
     if args.url:

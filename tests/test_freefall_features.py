@@ -133,3 +133,23 @@ def test_password_field_masking():
     # Inside masked region (x=40, y=30) should now be black; outside (x=5, y=5) stays white
     assert masked.getpixel((40, 30)) == (0, 0, 0)
     assert masked.getpixel((5, 5)) == (255, 255, 255)
+
+
+def test_debug_recorder_saves_step_artifacts(tmp_path):
+    import base64
+
+    from skydive_ollama.debugger import DebugRecorder
+
+    rec = DebugRecorder(root=tmp_path)
+    step_dir = rec.record_step(
+        step=1,
+        image_b64=base64.b64encode(b"\xff\xd8\xff\xd9").decode("ascii"),
+        prompt="Click the Send button",
+        decision_json='{"status":"Clicking","action":{"type":"click","x":10,"y":20}}',
+        meta={"capture_ms": 12.5, "inference_ms": 340.0},
+    )
+    assert step_dir is not None
+    assert (step_dir / "screen.jpg").exists()
+    assert "Click the Send button" in (step_dir / "prompt.txt").read_text()
+    assert '"click"' in (step_dir / "decision.json").read_text()
+    assert "340.0" in (step_dir / "meta.json").read_text()

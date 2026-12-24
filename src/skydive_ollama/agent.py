@@ -84,6 +84,7 @@ class SkydiveAgent:
         self._total_task_steps: int = 0
         self._conversation_notes: list[str] = []
         self._last_instant_action: Any = None
+        self._debugger: Any = None
         self._last_click: tuple[int, int] | None = None
         self._last_thumb: Any = None
         self._state: str = "idle"
@@ -527,6 +528,47 @@ class SkydiveAgent:
 
                 # Check dual-layer safeguards before acting.
                 verdict = evaluate_action_safety(decision, self.config.mode, self.config.safety)
+
+                if self.config.debug_mode:
+                    jpg_kb = (len(frame.base64_jpeg) * 3) / 4096.0
+                    self.callbacks.on_log(
+                        f"[Debug] win={frame.active_window!r} img={jpg_kb:.1f}KB "
+                        f"diff={diff:.4f} stag={stagnant_steps} uia={len(ui_controls)} "
+                        f"masks={len(mask_rects or [])} hist={len(self._history)} "
+                        f"risk={decision.risk_level} extras={len(decision.extra_actions)} "
+                        f"verdict={'ALLOW' if verdict.allowed else 'BLOCK'}"
+                        + ("(confirm)" if verdict.requires_confirmation else "")
+                    )
+                    if self._debugger is None:
+                        from .debugger import DebugRecorder
+
+                        self._debugger = DebugRecorder()
+                    snap_dir = self._debugger.record_step(
+                        step=steps + 1,
+                        image_b64=frame.base64_jpeg,
+                        prompt=turn_prompt,
+                        decision_json=decision.model_dump_json(indent=2),
+                        meta={
+                            "step": steps + 1,
+                            "provider": self.config.provider,
+                            "model": active_model,
+                            "mode": self.config.mode,
+                            "active_window": frame.active_window,
+                            "frame_diff": round(diff, 5),
+                            "stagnant_steps": stagnant_steps,
+                            "uia_controls_count": len(ui_controls),
+                            "password_masks_count": len(mask_rects or []),
+                            "capture_ms": round(capture_ms, 1),
+                            "uia_ms": round(uia_ms, 1),
+                            "inference_ms": round(inference_ms, 1),
+                            "safety_allowed": verdict.allowed,
+                            "safety_confirm": verdict.requires_confirmation,
+                            "safety_reason": verdict.reason,
+                        },
+                    )
+                    if snap_dir is not None:
+                        self.callbacks.on_log(f"[Debug] snapshot -> {snap_dir}")
+
                 if not verdict.allowed:
                     last_action_outcome = verdict.reason
                     self.callbacks.on_message(verdict.reason)

@@ -287,6 +287,7 @@ class SkydiveConfig(BaseModel):
     keep_recent_images: int = Field(default=1, ge=1, le=6)
     provider_max_retries: int = Field(default=2, ge=0, le=5)
     temperature: float = Field(default=0.1, ge=0.0, le=1.5)
+    debug_mode: bool = False
     custom_instructions: str = ""
     quick_macros: list[dict[str, str]] = Field(
         default_factory=lambda: [

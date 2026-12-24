@@ -220,6 +220,7 @@ class SkydiveApplication:
         self.panel.reset_memory_requested.connect(self.agent.reset_memory)
         self.panel.close_requested.connect(QApplication.quit)
         self.panel.update_install_requested.connect(self._install_pending_update)
+        self.panel.debug_toggled.connect(self._on_debug_toggled)
         self.bridge.update_available.connect(self.panel.show_update_banner)
         self.overlay.annotations_changed.connect(self.panel.set_annotation_count)
         self._pending_update_info = None
@@ -450,6 +451,19 @@ class SkydiveApplication:
             self.panel.append_log(f"Switched mode to {mode.upper()}.")
             if mode == "cyco":
                 self.agent.approve_pending_action()
+
+    def _on_debug_toggled(self, enabled: bool) -> None:
+        self.config.debug_mode = enabled
+        self.config.save()
+        logging.getLogger().setLevel(logging.DEBUG if enabled else logging.INFO)
+        if enabled:
+            from .debugger import default_debug_root
+
+            self.panel.append_log(
+                f"[Debug] Advanced Debug Mode ON — saving step snapshots to {default_debug_root()}"
+            )
+        else:
+            self.panel.append_log("[Debug] Advanced Debug Mode OFF.")
 
     def _toggle_mic(self) -> None:
         if not self.voice.is_available:

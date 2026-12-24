@@ -121,6 +121,7 @@ class SkydivePanel(QWidget):
     reset_memory_requested = Signal()
     close_requested = Signal()
     update_install_requested = Signal()
+    debug_toggled = Signal(bool)
 
     def __init__(self, config: SkydiveConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -245,6 +246,17 @@ class SkydivePanel(QWidget):
         self.log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.log_btn.clicked.connect(self._toggle_log)
         top_row.addWidget(self.log_btn)
+
+        # Advanced Debug Mode toggle
+        self.debug_btn = QPushButton("Dbg", self)
+        self.debug_btn.setCheckable(True)
+        self.debug_btn.setObjectName("debugBtn")
+        self.debug_btn.setToolTip(
+            "Toggle Advanced Debug Mode (verbose logs + save step screenshots/prompts/JSON)"
+        )
+        self.debug_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.debug_btn.clicked.connect(self._on_debug_clicked)
+        top_row.addWidget(self.debug_btn)
 
         # Settings button
         self.settings_btn = QPushButton("⚙", self)
@@ -382,6 +394,7 @@ class SkydivePanel(QWidget):
 
         self.title_label.setText(f"STRATOS · {config.active_model_label()}")
         self._update_mode_buttons(config.mode)
+        self.set_debug_mode(config.debug_mode)
         self.set_mic_state(enabled=config.voice.enabled, muted=self._mic_muted)
 
         self._bg_color = QColor(bg)
@@ -432,6 +445,20 @@ class SkydivePanel(QWidget):
             QPushButton#pillBtn:hover, QPushButton#iconBtn:hover {{
                 background: rgba(255, 255, 255, 0.16);
                 border: 1px solid {accent};
+            }}
+            QPushButton#debugBtn {{
+                background: rgba(255, 255, 255, 0.08);
+                color: rgba(226, 232, 240, 0.8);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 8px;
+                padding: 5px 8px;
+                font-size: 11px;
+                font-weight: 700;
+            }}
+            QPushButton#debugBtn:checked {{
+                background: #f59e0b;
+                color: #0b1120;
+                border: 1px solid #fbbf24;
             }}
             QPushButton#closeBtn {{
                 background: rgba(255, 255, 255, 0.08);
@@ -646,10 +673,26 @@ class SkydivePanel(QWidget):
         self.approval_frame.setVisible(True)
         self.adjustSize()
 
+    def _on_debug_clicked(self, checked: bool) -> None:
+        self.set_debug_mode(checked)
+        self.debug_toggled.emit(checked)
+
+    def set_debug_mode(self, enabled: bool) -> None:
+        self.debug_btn.setChecked(enabled)
+        self.log_box.setFixedHeight(220 if enabled else 110)
+        if enabled and not self._log_visible:
+            self._log_visible = True
+            self.log_box.setVisible(True)
+        self.adjustSize()
+
     def append_log(self, line: str) -> None:
         color = "#cbd5e1"
         if line.startswith("[Thinking]"):
             color = "#a78bfa"
+        elif line.startswith("[Debug]"):
+            color = "#38bdf8"
+        elif line.startswith("[Timing]") or line.startswith("[Instant]"):
+            color = "#94a3b8"
         elif line.startswith("[Update]"):
             color = "#34d399"
         elif line.startswith("You:"):
